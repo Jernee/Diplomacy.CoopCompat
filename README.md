@@ -52,8 +52,10 @@ Overridable paths: `-p:BlRefDir=` (TaleWorlds 1.5.7 reference assemblies), `-p:H
 | `Messages.cs` | `[ProtoContract]` wire messages (Coop auto-registers any protobuf type in a loaded assembly) |
 | `PLAN.md` | why each piece works, what is still missing, test runbook, phases |
 | `tests/Test-CompatLogic.ps1` | upstream's Windows-only reflection check |
+| `UPSTREAM.md` | how to prepare a PR against Coodsz's repo |
 
 ## Licence
 
-GPL-3.0, inherited from the upstream module (`LICENSE.txt`, © 2026 Coodsz). This fork keeps that licence and the
-upstream copyright notice.
+GPL-3.0, inherited from the upstream module (`LICENSE` is the full text, `LICENSE.txt` is Coodsz's notice). This is
+an unofficial fork; keeping it public under the same licence is the point. `UPSTREAM.md` maps our changes onto
+upstream's files so they can be offered there as a pull request.

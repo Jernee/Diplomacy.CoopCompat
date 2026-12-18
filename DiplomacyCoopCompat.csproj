@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Fork of Coodsz's Diplomacy.CoopCompat v1.1.1 (GPL-3.0, see LICENSE.txt) for
+       Diplomacy 1.5.6/1.5.7 + Bannerlord Coop 0.1.9, game v1.5.7.
+
+       Linux/offline build: TaleWorlds reference assemblies come from BlRefDir instead of a game
+       install, Harmony from a local Lib.Harmony package. Same net472 target as the game client. -->
+  <PropertyGroup>
+    <TargetFramework>net472</TargetFramework>
+    <AssemblyName>Diplomacy.CoopCompat</AssemblyName>
+    <RootNamespace>DiplomacyCoopCompat</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <Version>0.1.0</Version>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
+    <BlRefDir Condition="'$(BlRefDir)' == ''">/opt/data/builds/blref/x_core/ref/net472</BlRefDir>
+    <HarmonyDll Condition="'$(HarmonyDll)' == ''">/opt/data/builds/bannerlordcoop/source/packages/Lib.Harmony.2.4.2/lib/net472/0Harmony.dll</HarmonyDll>
+    <CoopCommonDir Condition="'$(CoopCommonDir)' == ''">/opt/data/builds/coop091</CoopCommonDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Remove="Build.cmd;README.txt;README.md;PLAN.md" />
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies.net472" Version="1.0.3" PrivateAssets="all" />
+    <Reference Include="0Harmony"><HintPath>$(HarmonyDll)</HintPath><Private>false</Private></Reference>
+    <Reference Include="TaleWorlds.Library"><HintPath>$(BlRefDir)\TaleWorlds.Library.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="TaleWorlds.Localization"><HintPath>$(BlRefDir)\TaleWorlds.Localization.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="TaleWorlds.Core"><HintPath>$(BlRefDir)\TaleWorlds.Core.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="TaleWorlds.CampaignSystem"><HintPath>$(BlRefDir)\TaleWorlds.CampaignSystem.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="TaleWorlds.ObjectSystem"><HintPath>$(BlRefDir)\TaleWorlds.ObjectSystem.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="TaleWorlds.MountAndBlade"><HintPath>$(BlRefDir)\TaleWorlds.MountAndBlade.dll</HintPath><Private>false</Private></Reference>
+    <!-- Coop's message plumbing (MessageBroker / INetwork / IMessage). Compile-only: the game
+         loads Coop's own copies, and nothing here runs in single player. Paths are a staged copy
+         of the Coop 0.1.9 module's server bin. -->
+    <Reference Include="Common"><HintPath>$(CoopCommonDir)\Common.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="protobuf-net"><HintPath>$(CoopCommonDir)\protobuf-net.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="protobuf-net.Core"><HintPath>$(CoopCommonDir)\protobuf-net.Core.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+</Project>

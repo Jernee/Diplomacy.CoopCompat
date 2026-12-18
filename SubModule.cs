@@ -51,11 +51,42 @@ namespace DiplomacyCoopCompat
             Coop.ModulesLoaded();
             // A method that names a Coop type fails at JIT time when Coop is not loaded (single player),
             // which is why every Coop-facing call sits inside a try/catch.
-            try { CoopNet.EnsureSubscribed(); }
+            try { CoopNet.Sync(); }
             catch { }
         }
 
         internal static Assembly DiplomacyAssembly;
+
+        // The game thread, every frame: the bridge follows Coop's session, and the mirror pushes or
+        // asks from here, never from the network thread.
+        protected override void OnApplicationTick(float dt)
+        {
+            base.OnApplicationTick(dt);
+            try
+            {
+                CoopNet.Sync();
+                WarExhaustionSync.Tick();
+            }
+            catch (Exception ex)
+            {
+                Log("Coop tick failed: " + (ex.InnerException ?? ex).Message);
+            }
+        }
+
+        // The host's own MCM setting, so a client shows war exhaustion only if the host wants it.
+        internal static bool WarExhaustionEnabledByHost()
+        {
+            try
+            {
+                var settings = TypeIn(DiplomacyAssembly, "Diplomacy.Settings");
+                var property = settings == null ? null : AccessTools.Property(settings, "EnableWarExhaustion");
+                return property == null || (bool)property.GetValue(null, null);
+            }
+            catch
+            {
+                return true;
+            }
+        }
 
         private static void TryPatch(Assembly assembly)
         {
@@ -107,31 +138,32 @@ namespace DiplomacyCoopCompat
         }
     }
 
-    // Reads Coop's own state:
-    // - GameInterface.ContainerProvider._lifetimeScope (Coop 0.1.6) or _active (Coop 0.1.7) is
-    //   set while a co-op session runs (host or join) and cleared when it ends.
-    // - Common.ModInformation.IsServer tells the server from a player.
-    // If a future Coop renames these, the patch assumes a running session on a player's PC,
-    // which is the safe side (the old v1.0.0 behaviour).
+    // Reads Coop's own state live, so a second session in the same process is seen and a session that
+    // ends stops counting as one.
+    //
+    // InSession comes from GameInterface.ContainerProvider.TryGetContainer, the accessor Coop's own
+    // patches use; IsServer from Common.ModInformation.IsServer. If the probe fails the answer stays
+    // "no session": an unknown Coop build then leaves Diplomacy exactly as it is in single player,
+    // which is far better than switching the mod off on a host that is supposed to run it.
     internal static class Coop
     {
-        private static bool _resolved;
-        private static bool _modulesLoaded;
+        private static bool _probed;
         private static bool _coopLoaded;
-        private static FieldInfo _scope;
+        private static MethodInfo _tryGetContainer;
         private static PropertyInfo _isServer;
+        private static DateTime _nextProbe = DateTime.MinValue;
 
         public static bool InSession
         {
             get
             {
-                Resolve();
-                if (!_coopLoaded)
+                Probe();
+                if (!_coopLoaded || _tryGetContainer == null)
                     return false;
-                if (_scope == null)
-                    return true;
-                try { return _scope.GetValue(null) != null; }
-                catch { return true; }
+
+                var args = new object[] { null };
+                try { return _tryGetContainer.Invoke(null, args) is bool found && found; }
+                catch { return false; }
             }
         }
 
@@ -139,28 +171,25 @@ namespace DiplomacyCoopCompat
         {
             get
             {
-                Resolve();
-                if (_isServer == null)
-                    return false;
-                try { return (bool)_isServer.GetValue(null, null); }
+                Probe();
+                try { return _isServer != null && (bool)_isServer.GetValue(null, null); }
                 catch { return false; }
             }
-        }
-
-        // Every module's DLLs are loaded by now; without Coop the answer stays "no session".
-        public static void ModulesLoaded()
-        {
-            _modulesLoaded = true;
-            Resolve();
         }
 
         public static bool OnPlayerPc => InSession && !IsServer;
         public static bool OnServer => InSession && IsServer;
 
-        private static void Resolve()
+        // Every module's DLLs are loaded by now; probe again if the first attempt was too early.
+        public static void ModulesLoaded() => Probe();
+
+        private static void Probe()
         {
-            if (_resolved)
+            if (_probed)
                 return;
+            if (DateTime.UtcNow < _nextProbe)
+                return;
+            _nextProbe = DateTime.UtcNow.AddSeconds(5);
 
             Type container = null, info = null;
             var coop = false;
@@ -169,45 +198,54 @@ namespace DiplomacyCoopCompat
                 string name;
                 try { name = assembly.GetName().Name ?? ""; }
                 catch { continue; }
+
                 if (name == "GameInterface")
                 {
                     coop = true;
-                    container = container ?? SubModule.TypeIn(assembly, "GameInterface.ContainerProvider");
+                    container ??= SubModule.TypeIn(assembly, "GameInterface.ContainerProvider");
                 }
                 else if (name == "Coop.Core" || (name == "Coop" && SubModule.TypeIn(assembly, "Coop.CoopMod") != null))
                 {
                     coop = true;
                 }
-                if (info == null && name == "Common")
-                    info = SubModule.TypeIn(assembly, "Common.ModInformation");
+                else if (name == "Common")
+                {
+                    info ??= SubModule.TypeIn(assembly, "Common.ModInformation");
+                }
             }
 
-            if (!coop)
+            if (!coop || container == null)
             {
-                // Before the main menu Coop may simply not be loaded yet; look again later.
-                if (_modulesLoaded)
-                    _resolved = true;
+                if (!coop)
+                    SubModule.Log("Coop is not loaded; Diplomacy is unmodified.");
+                else
+                    SubModule.Log("Coop's ContainerProvider was not found; Diplomacy is left unmodified.");
+                _probed = true;
+                _coopLoaded = false;
                 return;
             }
 
-            // Coop's Common.dll can load a moment after GameInterface; until every module is loaded, wait for it
-            // instead of settling on "a player's PC" for good.
-            if (info == null && !_modulesLoaded)
-                return;
-
-            _coopLoaded = true;
-            const BindingFlags staticField = BindingFlags.Static | BindingFlags.NonPublic;
             try
             {
-                _scope = container == null ? null
-                    : container.GetField("_lifetimeScope", staticField) ?? container.GetField("_active", staticField);
+                foreach (var method in container.GetMethods(BindingFlags.Public | BindingFlags.Static))
+                {
+                    if (method.Name == "TryGetContainer" && method.GetParameters().Length == 1
+                        && method.GetParameters()[0].ParameterType.IsByRef)
+                    {
+                        _tryGetContainer = method;
+                        break;
+                    }
+                }
             }
-            catch { _scope = null; }
+            catch { _tryGetContainer = null; }
+
             try { _isServer = info == null ? null : AccessTools.Property(info, "IsServer"); }
             catch { _isServer = null; }
-            if (_scope == null || _isServer == null)
-                SubModule.Log("Could not read Coop's session state; assuming a player's PC in a session.");
-            _resolved = true;
+
+            _coopLoaded = _tryGetContainer != null && _isServer != null;
+            _probed = true;
+            if (!_coopLoaded)
+                SubModule.Log("Coop's session state could not be read; Diplomacy is left unmodified.");
         }
     }
 

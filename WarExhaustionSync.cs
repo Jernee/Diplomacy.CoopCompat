@@ -13,25 +13,13 @@ namespace DiplomacyCoopCompat
 {
     // War exhaustion in co-op.
     //
-    // Coop lets only the server change the world, and Diplomacy keeps its war exhaustion in a
-    // saveable manager (WarExhaustionManager) that Coop never replicates. So:
-    //   * server: the mod's own WarExhaustionBehavior runs (the compat keeps it off on PCs), which
-    //     accrues exhaustion, drives forced peace and feeds Diplomacy's peace terms.
-    //   * servers: after each change the server pushes the per-war numbers to every client.
-    //   * clients: the mod's manager stays empty, so its getters are answered from that snapshot.
-    // What the snapshot does NOT carry is the per-event breakdown (raids, sieges, casualties) and the
-    // victory/loss band — Diplomacy derives those from its private record lists, which this build
-    // does not serialize yet. Those panels read as zeros on a player's PC and the server still makes
-    // the real decisions. See PLAN.md, phase 3.
+    // Diplomacy keeps exhaustion in a saveable manager Coop never replicates, so it runs on the host
+    // only and every player's PC answers the mod's getters from a snapshot the host pushes.
+
     internal static class WarExhaustionSync
     {
-        private const float SnapshotPushIntervalSeconds = 10f;
-
-        // Network handlers run on the poller thread while the UI reads on the game thread.
-        private static readonly object SnapshotLock = new object();
-        private static Dictionary<string, Entry> Snapshot = new Dictionary<string, Entry>(StringComparer.Ordinal);
-        private static DateTime _lastPush = DateTime.MinValue;
-        private static bool _asked;
+        private const float FlushIntervalSeconds = 2f;
+        private const float AskIntervalSeconds = 3f;
 
         private sealed class Entry
         {
@@ -41,105 +29,146 @@ namespace DiplomacyCoopCompat
             public float ExhaustionB;
             public float RateA;
             public float RateB;
+            public int ResultA;
+            public int ResultB;
+            public int QuestState;
+
+            public Entry Flipped()
+            {
+                return new Entry
+                {
+                    A = B,
+                    B = A,
+                    ExhaustionA = ExhaustionB,
+                    ExhaustionB = ExhaustionA,
+                    RateA = RateB,
+                    RateB = RateA,
+                    ResultA = ResultB,
+                    ResultB = ResultA,
+                    QuestState = QuestState,
+                };
+            }
         }
+
+        // Immutable once built: the poller thread swaps the reference, readers copy it once.
+        private sealed class State
+        {
+            public bool Enabled;
+            public long Sequence;
+            public Dictionary<string, Entry> Wars;
+        }
+
+        private static State _state;
+
+        // Server side.
+        private static volatile bool _dirty;
+        private static DateTime _dirtySince;
+        private static DateTime _lastPush = DateTime.MinValue;
+        private static long _sequence;
+        private static readonly System.Collections.Concurrent.ConcurrentQueue<object> Requesters =
+            new System.Collections.Concurrent.ConcurrentQueue<object>();
+
+        // Client side.
+        private static DateTime _nextAsk = DateTime.MinValue;
+
+        // Set while the server reads its own manager, so a patch on a getter cannot re-enter.
+        [ThreadStatic]
+        private static bool _building;
 
         internal static void Apply(Harmony harmony, Type manager, Type behavior)
         {
-            CoopNet.EnsureSubscribed();
+            // Clients answer from the snapshot; the server keeps using the real manager.
+            Hook(harmony, manager, "GetWarExhaustion", nameof(GetExhaustion), prefix: true);
+            Hook(harmony, manager, "GetWarExhaustionRate", nameof(GetRate), prefix: true);
 
-            // Clients read the mirror; the server keeps using the real manager.
-            foreach (var method in Declared(manager).Where(m => m.Name == "GetWarExhaustion"))
-                Hook(harmony, method, nameof(GetWarExhaustionPrefix), prefix: true);
-
-            foreach (var method in Declared(manager).Where(m => m.Name == "GetWarExhaustionRate"))
-                Hook(harmony, method, nameof(GetWarExhaustionRatePrefix), prefix: true);
-
-            // Server: push after the daily accrual, and lazily whenever a war's numbers are read.
-            foreach (var method in Declared(behavior).Where(m => m.Name == "OnDailyTick"))
-                Hook(harmony, method, nameof(AfterDailyTick), prefix: false);
-
-            foreach (var method in Declared(manager).Where(m => m.Name == "GetWarExhaustion"))
-                Hook(harmony, method, nameof(PushIfDue), prefix: true);
+            // The host marks the mirror dirty instead of pushing from a getter, which used to re-enter
+            // itself through the patched getter and overflow the stack.
+            HookAll(harmony, behavior, nameof(MarkDirty), "OnDailyTick", "OnRaidCompleted", "OnGameLoadFinished");
+            HookAll(harmony, manager, nameof(MarkDirty), "RegisterWarExhaustion", "ClearWarExhaustion");
 
             SubModule.Log("War exhaustion sync hooked.");
         }
 
-        private static IEnumerable<MethodInfo> Declared(Type type)
+        // ---- Session ---- //
+
+        internal static void ResetSession()
         {
-            if (type == null)
-                return new MethodInfo[0];
-            try { return AccessTools.GetDeclaredMethods(type).ToArray(); }
-            catch (Exception ex)
+            _state = null;
+            _dirty = false;
+            _dirtySince = default;
+            _lastPush = DateTime.MinValue;
+            _sequence = 0;
+            _nextAsk = DateTime.MinValue;
+            while (Requesters.TryDequeue(out _))
             {
-                SubModule.Log(type.Name + " could not be read for war exhaustion: " + ex.Message);
-                return new MethodInfo[0];
             }
         }
 
-        private static void Hook(Harmony harmony, MethodInfo method, string patch, bool prefix)
+        // Called from the game thread every application tick.
+        internal static void Tick()
         {
-            try
-            {
-                var hook = new HarmonyMethod(typeof(WarExhaustionSync), patch);
-                harmony.Patch(method, prefix: prefix ? hook : null, postfix: prefix ? null : hook);
-            }
-            catch (Exception ex)
-            {
-                SubModule.Log("War exhaustion hook " + method.Name + " failed: " + ex.Message);
-            }
-        }
-
-        // ---- Client side: answer the mod's getters from the snapshot ----
-
-        private static bool GetWarExhaustionPrefix(Kingdom kingdom1, Kingdom kingdom2, ref float __result)
-        {
-            if (!Coop.OnPlayerPc)
-                return true;
-
-            AskIfEmpty();
-            if (!TryLookup(kingdom1, kingdom2, out var entry, out var first))
-                return true;
-
-            __result = first ? entry.ExhaustionA : entry.ExhaustionB;
-            return false;
-        }
-
-        private static bool GetWarExhaustionRatePrefix(Kingdom kingdom1, Kingdom kingdom2, ref float __result)
-        {
-            if (!Coop.OnPlayerPc)
-                return true;
-
-            if (!TryLookup(kingdom1, kingdom2, out var entry, out var first))
-                return true;
-
-            __result = first ? entry.RateA : entry.RateB;
-            return false;
-        }
-
-        // A client that joins mid-war has no snapshot until the server's next push, so it asks once.
-        private static void AskIfEmpty()
-        {
-            if (_asked)
+            if (!Coop.InSession)
                 return;
 
-            lock (SnapshotLock)
-            {
-                if (Snapshot.Count > 0)
-                {
-                    _asked = true;
-                    return;
-                }
-            }
-
-            _asked = true;
-            CoopNet.Send(new NetworkRequestWarExhaustion { Nonce = Environment.TickCount });
+            if (Coop.OnServer)
+                TickServer();
+            else
+                TickClient();
         }
 
-        private static bool TryLookup(Kingdom kingdom1, Kingdom kingdom2, out Entry entry, out bool first)
+        private static void TickServer()
+        {
+            while (Requesters.TryDequeue(out var requester))
+                Push(requester);
+
+            if (!_dirty || (DateTime.UtcNow - _dirtySince).TotalSeconds < FlushIntervalSeconds)
+                return;
+            if ((DateTime.UtcNow - _lastPush).TotalSeconds < FlushIntervalSeconds)
+                return;
+
+            Push(null);
+        }
+
+        private static void TickClient()
+        {
+            if (_state != null || DateTime.UtcNow < _nextAsk)
+                return;
+
+            _nextAsk = DateTime.UtcNow.AddSeconds(AskIntervalSeconds);
+            CoopNet.Send(new NetworkRequestWarExhaustion { KnownSequence = _state?.Sequence ?? 0 });
+        }
+
+        // ---- Client: answer the mod's getters ---- //
+
+        private static bool GetExhaustion(Kingdom kingdom1, Kingdom kingdom2, ref float __result)
+        {
+            if (!Coop.OnPlayerPc)
+                return true;
+            if (!TryEntry(kingdom1, kingdom2, out var entry))
+                return true;
+
+            __result = entry.ExhaustionA;
+            return false;
+        }
+
+        private static bool GetRate(Kingdom kingdom1, Kingdom kingdom2, ref float __result)
+        {
+            if (!Coop.OnPlayerPc)
+                return true;
+            if (!TryEntry(kingdom1, kingdom2, out var entry))
+                return true;
+
+            __result = entry.RateA;
+            return false;
+        }
+
+        // Before the first snapshot the save-loaded manager is exact as of the join, so let it answer.
+        // After one, a pair that is missing has no exhaustion: the war ended.
+        private static bool TryEntry(Kingdom kingdom1, Kingdom kingdom2, out Entry entry)
         {
             entry = null;
-            first = false;
-            if (kingdom1 == null || kingdom2 == null)
+            var state = _state;
+            if (state == null || kingdom1 == null || kingdom2 == null)
                 return false;
 
             var a = kingdom1.StringId;
@@ -147,170 +176,238 @@ namespace DiplomacyCoopCompat
             if (a == null || b == null || a == b)
                 return false;
 
-            lock (SnapshotLock)
+            if (state.Wars.TryGetValue(Key(a, b), out var found))
             {
-                if (!Snapshot.TryGetValue(Key(a, b), out entry))
-                    return false;
+                entry = string.Equals(found.A, a, StringComparison.Ordinal) ? found : found.Flipped();
+            }
+            else
+            {
+                entry = new Entry { A = a, B = b, RateA = 1f, RateB = 1f, QuestState = 0 };
             }
 
-            first = string.Equals(entry.A, a, StringComparison.Ordinal);
             return true;
         }
 
         private static string Key(string a, string b) =>
             string.CompareOrdinal(a, b) <= 0 ? a + "|" + b : b + "|" + a;
 
-        // ---- Server side: build and push ----
+        // ---- Server: build and send ---- //
 
-        private static void AfterDailyTick() => Push(force: true, requester: null);
-
-        private static bool PushIfDue()
-        {
-            if (Coop.OnServer)
-                Push(force: false, requester: null);
-            return true;
-        }
-
-        private static void Push(bool force, object requester)
+        private static void MarkDirty()
         {
             if (!Coop.OnServer)
                 return;
-            if (!force && (DateTime.UtcNow - _lastPush).TotalSeconds < SnapshotPushIntervalSeconds)
+
+            if (!_dirty)
+                _dirtySince = DateTime.UtcNow;
+            _dirty = true;
+        }
+
+        private static void Push(object requester)
+        {
+            if (!Coop.OnServer || _building)
                 return;
 
-            var manager = WarExhaustionManager();
+            var manager = Manager();
             if (manager == null)
                 return;
 
+            var snapshot = Build(manager);
+            if (snapshot == null)
+                return;
+
+            _lastPush = DateTime.UtcNow;
+            _dirty = false;
+
+            if (requester != null)
+                CoopNet.SendTo(requester, snapshot);
+            else
+                CoopNet.Send(snapshot);
+        }
+
+        private static NetworkWarExhaustionSnapshot Build(object manager)
+        {
+            _building = true;
             try
             {
-                var kingdomA = new List<string>();
-                var kingdomB = new List<string>();
-                var exhaustionA = new List<float>();
-                var exhaustionB = new List<float>();
-                var rateA = new List<float>();
-                var rateB = new List<float>();
-
-                var atWar = Kingdom.All.Where(k => k != null && !k.IsEliminated).ToList();
-                for (var i = 0; i < atWar.Count; i++)
+                var wars = new List<WarExhaustionEntry>();
+                var kingdoms = Kingdom.All.Where(k => k != null && !k.IsEliminated).ToList();
+                for (var i = 0; i < kingdoms.Count; i++)
                 {
-                    for (var j = i + 1; j < atWar.Count; j++)
+                    for (var j = i + 1; j < kingdoms.Count; j++)
                     {
-                        var k1 = atWar[i];
-                        var k2 = atWar[j];
+                        var k1 = kingdoms[i];
+                        var k2 = kingdoms[j];
                         if (!k1.IsAtWarWith(k2))
                             continue;
 
-                        // The mod's manager reads by kingdom pair; anything it does not track reads 0.
-                        var e1 = ReadFloat(manager, "GetWarExhaustion", k1, k2);
-                        var e2 = ReadFloat(manager, "GetWarExhaustion", k2, k1);
-                        var r1 = ReadFloat(manager, "GetWarExhaustionRate", k1, k2);
-                        var r2 = ReadFloat(manager, "GetWarExhaustionRate", k2, k1);
-
-                        kingdomA.Add(k1.StringId);
-                        kingdomB.Add(k2.StringId);
-                        exhaustionA.Add(e1);
-                        exhaustionB.Add(e2);
-                        rateA.Add(r1);
-                        rateB.Add(r2);
+                        wars.Add(new WarExhaustionEntry
+                        {
+                            A = k1.StringId,
+                            B = k2.StringId,
+                            ExhaustionA = ReadFloat(manager, "GetWarExhaustion", k1, k2),
+                            ExhaustionB = ReadFloat(manager, "GetWarExhaustion", k2, k1),
+                            RateA = ReadFloat(manager, "GetWarExhaustionRate", k1, k2),
+                            RateB = ReadFloat(manager, "GetWarExhaustionRate", k2, k1),
+                            ResultA = ReadInt(manager, "GetWarResult", k1, k2),
+                            ResultB = ReadInt(manager, "GetWarResult", k2, k1),
+                            QuestState = ReadInt(manager, "GetWarExhaustionQuestState", k1, k2),
+                        });
                     }
                 }
 
-                _lastPush = DateTime.UtcNow;
-                var message = new NetworkWarExhaustionSnapshot(kingdomA.ToArray(), kingdomB.ToArray(),
-                    exhaustionA.ToArray(), exhaustionB.ToArray(), rateA.ToArray(), rateB.ToArray());
-
-                // A player who just asked is still in Coop's join gate for a moment: answer that peer
-                // directly (SendImmediate) instead of relying on the broadcast they would miss.
-                if (requester != null)
-                    CoopNet.SendTo(requester, message);
-                else
-                    CoopNet.Send(message);
+                return new NetworkWarExhaustionSnapshot
+                {
+                    Version = NetworkWarExhaustionSnapshot.CurrentVersion,
+                    Sequence = ++_sequence,
+                    Enabled = SubModule.WarExhaustionEnabledByHost(),
+                    Wars = wars,
+                };
             }
             catch (Exception ex)
             {
-                SubModule.Log("Could not push war exhaustion: " + (ex.InnerException ?? ex).Message);
+                SubModule.Log("Could not build the war exhaustion snapshot: " + (ex.InnerException ?? ex).Message);
+                return null;
+            }
+            finally
+            {
+                _building = false;
             }
         }
 
-        private static MethodInfo _exhaustion;
-        private static MethodInfo _rate;
-
-        private static object WarExhaustionManager()
-        {
-            var type = SubModule.TypeIn(SubModule.DiplomacyAssembly, "Diplomacy.WarExhaustion.WarExhaustionManager");
-            if (type == null)
-                return null;
-
-            var property = AccessTools.Property(type, "Instance");
-            try { return property?.GetValue(null, null); }
-            catch { return null; }
-        }
-
-        private static float ReadFloat(object manager, string methodName, Kingdom k1, Kingdom k2)
+        private static object Manager()
         {
             try
             {
-                if (methodName == "GetWarExhaustion")
-                    _exhaustion ??= AccessTools.Method(manager.GetType(), "GetWarExhaustion");
-                else
-                    _rate ??= AccessTools.Method(manager.GetType(), "GetWarExhaustionRate");
-
-                var method = methodName == "GetWarExhaustion" ? _exhaustion : _rate;
-                if (method == null)
-                    return 0f;
-
-                var value = method.Invoke(manager, new object[] { k1, k2 });
-                return value is float f ? f : 0f;
+                var type = SubModule.TypeIn(SubModule.DiplomacyAssembly, "Diplomacy.WarExhaustion.WarExhaustionManager");
+                return type == null ? null : AccessTools.Property(type, "Instance")?.GetValue(null, null);
             }
-            catch { return 0f; }
+            catch
+            {
+                return null;
+            }
         }
 
-        // ---- Message handlers ----
+        private static float ReadFloat(object manager, string name, Kingdom k1, Kingdom k2) =>
+            Read(manager, name, k1, k2) is float f ? f : 0f;
+
+        private static int ReadInt(object manager, string name, Kingdom k1, Kingdom k2)
+        {
+            try
+            {
+                var value = Read(manager, name, k1, k2);
+                return value == null ? 0 : Convert.ToInt32(value);
+            }
+            catch
+            {
+                return 0;
+            }
+        }
+
+        private static object Read(object manager, string name, Kingdom k1, Kingdom k2)
+        {
+            try
+            {
+                var k1Field = k1.GetType();
+                var method = manager.GetType()
+                    .GetMethods(BindingFlags.Public | BindingFlags.Instance)
+                    .FirstOrDefault(m => m.Name == name && m.GetParameters().Length == 3);
+                method ??= manager.GetType()
+                    .GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.NonPublic)
+                    .FirstOrDefault(m => m.Name == name && m.GetParameters().Length == 2);
+                if (method == null || k1Field == null)
+                    return null;
+
+                var args = method.GetParameters().Length == 3
+                    ? new object[] { k1, k2, method.GetParameters()[2].HasDefaultValue ? method.GetParameters()[2].DefaultValue : null }
+                    : new object[] { k1, k2 };
+
+                return method.Invoke(manager, args);
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        // ---- Message handlers: both only queue or swap, never touch the campaign ---- //
 
         internal static void OnSnapshotRequested(MessagePayload<NetworkRequestWarExhaustion> payload)
         {
-            if (!Coop.OnServer)
+            if (!Coop.OnServer || payload?.Who == null)
                 return;
 
-            // Coop publishes a received packet with the sending NetPeer as the payload source.
-            Push(force: true, requester: payload.Who);
+            // The receive runs on Coop's poller thread; the send happens in Tick on the game thread.
+            Requesters.Enqueue(payload.Who);
         }
 
         internal static void OnSnapshotReceived(MessagePayload<NetworkWarExhaustionSnapshot> payload)
         {
-            if (!Coop.OnPlayerPc)
+            if (!Coop.OnPlayerPc || payload?.What == null)
                 return;
 
             var snapshot = payload.What;
-            try
+            if (snapshot.Version != NetworkWarExhaustionSnapshot.CurrentVersion)
             {
-                var count = snapshot.KingdomA?.Length ?? 0;
-                var next = new Dictionary<string, Entry>(StringComparer.Ordinal);
-                for (var i = 0; i < count; i++)
+                SubModule.Log("Ignoring war exhaustion snapshot version " + snapshot.Version + ".");
+                return;
+            }
+
+            var current = _state;
+            if (current != null && snapshot.Sequence <= current.Sequence)
+                return;
+
+            var wars = new Dictionary<string, Entry>(StringComparer.Ordinal);
+            if (snapshot.Wars != null)
+            {
+                foreach (var war in snapshot.Wars)
                 {
-                    var a = snapshot.KingdomA[i];
-                    var b = snapshot.KingdomB[i];
-                    if (a == null || b == null)
+                    if (war?.A == null || war.B == null)
                         continue;
 
-                    next[Key(a, b)] = new Entry
+                    wars[Key(war.A, war.B)] = new Entry
                     {
-                        A = a,
-                        B = b,
-                        ExhaustionA = i < snapshot.ExhaustionA.Length ? snapshot.ExhaustionA[i] : 0f,
-                        ExhaustionB = i < snapshot.ExhaustionB.Length ? snapshot.ExhaustionB[i] : 0f,
-                        RateA = i < snapshot.RateA.Length ? snapshot.RateA[i] : 1f,
-                        RateB = i < snapshot.RateB.Length ? snapshot.RateB[i] : 1f,
+                        A = war.A,
+                        B = war.B,
+                        ExhaustionA = war.ExhaustionA,
+                        ExhaustionB = war.ExhaustionB,
+                        RateA = war.RateA,
+                        RateB = war.RateB,
+                        ResultA = war.ResultA,
+                        ResultB = war.ResultB,
+                        QuestState = war.QuestState,
                     };
                 }
-                lock (SnapshotLock)
-                    Snapshot = next;
+            }
+
+            _state = new State { Enabled = snapshot.Enabled, Sequence = snapshot.Sequence, Wars = wars };
+        }
+
+        // ---- Hooking helpers ---- //
+
+        private static void Hook(Harmony harmony, Type type, string name, string patch, bool prefix)
+        {
+            if (type == null)
+                return;
+
+            try
+            {
+                foreach (var method in AccessTools.GetDeclaredMethods(type).Where(m => m.Name == name))
+                {
+                    var hook = new HarmonyMethod(typeof(WarExhaustionSync), patch);
+                    harmony.Patch(method, prefix: prefix ? hook : null, postfix: prefix ? null : hook);
+                }
             }
             catch (Exception ex)
             {
-                SubModule.Log("Could not read the war exhaustion snapshot: " + (ex.InnerException ?? ex).Message);
+                SubModule.Log("War exhaustion hook " + name + " failed: " + ex.Message);
             }
+        }
+
+        private static void HookAll(Harmony harmony, Type type, string patch, params string[] names)
+        {
+            foreach (var name in names)
+                Hook(harmony, type, name, patch, prefix: false);
         }
     }
 }

@@ -1,60 +1,73 @@
+// Checks what Coop's packet layer requires of a message before the wire sees it: it implements
+// Common.Messaging.ICommand / IEvent, and protobuf-net knows the type (MessagePacketHandler.Create
+// throws "not serializable" otherwise). Then round-trips a snapshot with one war in it.
 using System;
-using System.Reflection;
-using ProtoBuf;
-using ProtoBuf.Meta;
+using System.Collections;
 using System.IO;
+using System.Reflection;
+using Common.Messaging;
+using ProtoBuf.Meta;
 
-class Program
+internal static class Program
 {
-    static Program()
+    private static int Main(string[] args)
     {
-        AppDomain.CurrentDomain.AssemblyResolve += (_, e) =>
-        {
-            var name = new AssemblyName(e.Name).Name;
-            var path = "/opt/data/builds/blref/x_core/ref/net472/" + name + ".dll";
-            return File.Exists(path) ? Assembly.LoadFrom(path) : null;
-        };
+        var dll = args.Length > 0 ? args[0] : "Diplomacy.CoopCompat.dll";
+        var module = Assembly.LoadFrom(Path.GetFullPath(dll));
+
+        var snapshotType = module.GetType("DiplomacyCoopCompat.NetworkWarExhaustionSnapshot", throwOnError: true);
+        var requestType = module.GetType("DiplomacyCoopCompat.NetworkRequestWarExhaustion", throwOnError: true);
+        var entryType = module.GetType("DiplomacyCoopCompat.WarExhaustionEntry", throwOnError: true);
+
+        var failures = 0;
+        failures += Assert(typeof(IEvent).IsAssignableFrom(snapshotType), "snapshot is an IEvent");
+        failures += Assert(typeof(ICommand).IsAssignableFrom(requestType), "request is an ICommand");
+        failures += Assert(RuntimeTypeModel.Default.IsDefined(snapshotType), "protobuf-net knows the snapshot");
+        failures += Assert(RuntimeTypeModel.Default.IsDefined(requestType), "protobuf-net knows the request");
+
+        var entry = Activator.CreateInstance(entryType);
+        entryType.GetProperty("A").SetValue(entry, "empire");
+        entryType.GetProperty("B").SetValue(entry, "vlandia");
+        entryType.GetProperty("ExhaustionA").SetValue(entry, 41.5f);
+        entryType.GetProperty("ExhaustionB").SetValue(entry, 12.25f);
+        entryType.GetProperty("RateA").SetValue(entry, 0.75f);
+        entryType.GetProperty("RateB").SetValue(entry, 0.5f);
+        entryType.GetProperty("ResultA").SetValue(entry, 3);
+        entryType.GetProperty("ResultB").SetValue(entry, 7);
+        entryType.GetProperty("QuestState").SetValue(entry, 1);
+
+        var listType = typeof(System.Collections.Generic.List<>).MakeGenericType(entryType);
+        var list = (IList)Activator.CreateInstance(listType);
+        list.Add(entry);
+
+        var snapshot = (IMessage)Activator.CreateInstance(snapshotType);
+        snapshotType.GetProperty("Version").SetValue(snapshot, 1);
+        snapshotType.GetProperty("Sequence").SetValue(snapshot, 42L);
+        snapshotType.GetProperty("Enabled").SetValue(snapshot, true);
+        snapshotType.GetProperty("Wars").SetValue(snapshot, list);
+
+        using var stream = new MemoryStream();
+        RuntimeTypeModel.Default.Serialize(stream, snapshot);
+        var size = stream.Length;
+        stream.Position = 0;
+        var back = RuntimeTypeModel.Default.Deserialize(stream, null, snapshotType);
+
+        var wars = (IList)snapshotType.GetProperty("Wars").GetValue(back);
+        var first = wars[0];
+        failures += Assert((long)snapshotType.GetProperty("Sequence").GetValue(back) == 42L, "sequence survives");
+        failures += Assert((bool)snapshotType.GetProperty("Enabled").GetValue(back), "enabled flag survives");
+        failures += Assert((string)entryType.GetProperty("A").GetValue(first) == "empire", "kingdom ids survive");
+        failures += Assert((float)entryType.GetProperty("ExhaustionA").GetValue(first) == 41.5f, "exhaustion survives");
+        failures += Assert((int)entryType.GetProperty("ResultB").GetValue(first) == 7, "war result survives");
+
+        Console.WriteLine("snapshot bytes: " + size);
+        Console.WriteLine(failures == 0 ? "PASS" : "FAIL (" + failures + ")");
+        return failures == 0 ? 0 : 1;
     }
 
-    static int Main()
+    private static int Assert(bool condition, string name)
     {
-        var asm = Assembly.LoadFrom("/opt/data/workspace/Diplomacy Coop Compat/Diplomacy.CoopCompat/bin/Release/Diplomacy.CoopCompat.dll");
-        var snapshotType = asm.GetType("DiplomacyCoopCompat.NetworkWarExhaustionSnapshot", true);
-        var requestType = asm.GetType("DiplomacyCoopCompat.NetworkRequestWarExhaustion", true);
-
-        Console.WriteLine("snapshot implements ICommand/IEvent/IMessage: "
-            + typeof(Common.Messaging.IMessage).IsAssignableFrom(snapshotType) + " / "
-            + typeof(Common.Messaging.IEvent).IsAssignableFrom(snapshotType));
-        Console.WriteLine("request implements ICommand: " + typeof(Common.Messaging.ICommand).IsAssignableFrom(requestType));
-
-        // Coop refuses to send a message protobuf-net does not know (MessagePacketHandler.Create).
-        Console.WriteLine("IsDefined(snapshot): " + RuntimeTypeModel.Default.IsDefined(snapshotType));
-        Console.WriteLine("IsDefined(request):  " + RuntimeTypeModel.Default.IsDefined(requestType));
-
-        dynamic snapshot = Activator.CreateInstance(snapshotType);
-        var msg = (Common.Messaging.IMessage)snapshot;
-        // fill through reflection like the sync does
-        snapshotType.GetProperty("KingdomA").SetValue(snapshot, new[] { "empire", "vlandia" });
-        snapshotType.GetProperty("KingdomB").SetValue(snapshot, new[] { "sturgia", "battania" });
-        snapshotType.GetProperty("ExhaustionA").SetValue(snapshot, new[] { 41.5f, 0f });
-        snapshotType.GetProperty("ExhaustionB").SetValue(snapshot, new[] { 12.25f, 0f });
-        snapshotType.GetProperty("RateA").SetValue(snapshot, new[] { 0.75f, 1f });
-        snapshotType.GetProperty("RateB").SetValue(snapshot, new[] { 0.5f, 1f });
-
-        using var ms = new System.IO.MemoryStream();
-        RuntimeTypeModel.Default.Serialize(ms, msg);
-        Console.WriteLine("serialized bytes: " + ms.Length);
-
-        ms.Position = 0;
-        var back = (Common.Messaging.IMessage)RuntimeTypeModel.Default.Deserialize(ms, null, snapshotType);
-        var b = back.GetType();
-        var ka = (string[])b.GetProperty("KingdomA").GetValue(back);
-        var ea = (float[])b.GetProperty("ExhaustionA").GetValue(back);
-        var eb = (float[])b.GetProperty("ExhaustionB").GetValue(back);
-        Console.WriteLine("round trip: " + string.Join(",", ka) + " | " + ea[0] + " / " + eb[0]);
-
-        var ok = ka.Length == 2 && ea[0] == 41.5f && eb[0] == 12.25f;
-        Console.WriteLine(ok ? "PASS" : "FAIL");
-        return ok ? 0 : 1;
+        Console.WriteLine((condition ? "PASS  " : "FAIL  ") + name);
+        return condition ? 0 : 1;
     }
 }

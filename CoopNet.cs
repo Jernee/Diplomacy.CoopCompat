@@ -1,5 +1,5 @@
 using System;
-using System.Linq;
+using System.Collections.Generic;
 using System.Reflection;
 
 using Common.Messaging;
@@ -7,91 +7,75 @@ using Common.Network;
 
 namespace DiplomacyCoopCompat
 {
-    // Thin bridge into Coop's message plumbing (verified against Coop 0.1.9 source):
+    // Coop's message plumbing, resolved once per session.
     //
-    //   send    INetwork.SendAll(IMessage)            Coop.Core/Common/Network/CoopNetworkBase.cs
-    //           -> MessagePacket.Create -> ProtoBufSerializer -> packet
-    //   receive MessagePacketHandler.HandlePacket     Common/PacketHandlers/MessagePacketHandler.cs
-    //           -> deserialize -> MessageBroker.Publish<T>(message)
-    //   id      SerializableTypeMapper.StableId(type.FullName) — any [ProtoContract] type in a
-    //           loaded assembly is registered; TryGetType rescans when assemblies appear later.
+    // Coop publishes received packets with the sending NetPeer as MessagePayload.Who, and a batch of
+    // [ProtoContract] types in any loaded assembly is registered by SerializableTypeMapper, so this
+    // module needs no Coop change to talk over the wire.
     //
-    // INetwork is resolved out of Coop's Autofac container, because GameInterface's container
-    // accessors differ between releases and we do not want a compile-time dependency on them.
+    // Everything here is bound to one Autofac scope: leaving a session disposes the scope and its
+    // INetwork, so state is dropped and rebuilt when ContainerProvider hands out a different scope.
+
     internal static class CoopNet
     {
-        private static bool _resolved;
-        private static bool _subscribed;
+        private static object _scope;
         private static object _network;
         private static MethodInfo _sendAll;
-        private static MethodInfo _sendImmediate;
-        private static DateTime _nextAttempt = DateTime.MinValue;
+        private static MethodInfo _sendToOne;
+        private static readonly Handlers Subscribers = new Handlers();
 
-        public static bool Available
+        // Held in a field so Coop's WeakDelegate has a live target; a static method group would be
+        // collected on the first publish.
+        private sealed class Handlers
+        {
+            internal void OnSnapshotRequested(MessagePayload<NetworkRequestWarExhaustion> payload) =>
+                WarExhaustionSync.OnSnapshotRequested(payload);
+
+            internal void OnSnapshotReceived(MessagePayload<NetworkWarExhaustionSnapshot> payload) =>
+                WarExhaustionSync.OnSnapshotReceived(payload);
+        }
+
+        internal static bool Available
         {
             get
             {
-                Resolve();
+                Sync();
                 return _network != null;
             }
         }
 
-        private static void Resolve()
+        // Called every application tick: cheap when the scope has not changed.
+        internal static void Sync()
         {
-            if (_resolved)
-                return;
-
-            // Coop builds its container when a session starts, so a miss before that is expected.
-            if (DateTime.UtcNow < _nextAttempt)
-                return;
-            _nextAttempt = DateTime.UtcNow.AddSeconds(5);
-
             try
             {
-                var container = GetContainer();
-                if (container == null)
+                var scope = CurrentScope();
+                if (ReferenceEquals(scope, _scope))
                     return;
 
-                var resolve = FindType("Autofac.IComponentContext")?.GetMethod("Resolve", new[] { typeof(Type) })
-                              ?? FindType("Autofac.Core.IComponentContext")?.GetMethod("Resolve", new[] { typeof(Type) })
-                              ?? container.GetType()
-                                  .GetMethods(BindingFlags.Public | BindingFlags.Instance)
-                                  .FirstOrDefault(m => m.Name == "Resolve" && m.GetParameters().Length == 1
-                                                       && m.GetParameters()[0].ParameterType == typeof(Type));
-                if (resolve == null)
+                Teardown();
+
+                _scope = scope;
+                if (scope == null)
                 {
-                    _resolved = true;
-                    SubModule.Log("Coop's container has no Resolve(Type); war exhaustion sync is off.");
+                    SubModule.Log("Left the Coop session; war exhaustion sync stopped.");
                     return;
                 }
 
-                var network = resolve.Invoke(container, new object[] { typeof(INetwork) });
-                if (network == null)
+                _network = Resolve<INetwork>();
+                if (_network == null)
                 {
-                    _resolved = true;
-                    SubModule.Log("Coop has no INetwork registered; war exhaustion sync is off.");
+                    SubModule.Log("Coop has no INetwork in this scope; war exhaustion sync is off.");
                     return;
                 }
 
-                var sendAll = network.GetType().GetMethod("SendAll", new[] { typeof(IMessage) });
-                if (sendAll == null)
-                {
-                    _resolved = true;
-                    SubModule.Log("Coop's network has no SendAll(IMessage); war exhaustion sync is off.");
-                    return;
-                }
+                _sendAll = Method(_network, "SendAll", 1);
+                _sendToOne = UnicastMethod(_network);
 
-                // SendImmediate(peer, message) targets one peer and bypasses Coop's join gate, which is
-                // what a reply to a player who just joined needs (CoopServer.Send drops those packets).
-                _sendImmediate = network.GetType()
-                    .GetMethods(BindingFlags.Public | BindingFlags.Instance)
-                    .FirstOrDefault(m => m.Name == "SendImmediate" && m.GetParameters().Length == 2
-                                         && m.GetParameters()[1].ParameterType == typeof(IMessage));
+                MessageBroker.Instance.Subscribe<NetworkRequestWarExhaustion>(Subscribers.OnSnapshotRequested);
+                MessageBroker.Instance.Subscribe<NetworkWarExhaustionSnapshot>(Subscribers.OnSnapshotReceived);
 
-                _sendAll = sendAll;
-                _network = network;
-                _resolved = true;
-                SubModule.Log("Coop message bridge ready (" + network.GetType().Name + ").");
+                SubModule.Log("Coop message bridge ready (" + _network.GetType().Name + ").");
             }
             catch (Exception ex)
             {
@@ -99,92 +83,127 @@ namespace DiplomacyCoopCompat
             }
         }
 
-        private static object GetContainer()
+        private static void Teardown()
         {
-            var provider = FindType("GameInterface.ContainerProvider");
-            if (provider == null)
-                return null;
+            if (_scope != null)
+            {
+                try
+                {
+                    MessageBroker.Instance.Unsubscribe<NetworkRequestWarExhaustion>(Subscribers.OnSnapshotRequested);
+                    MessageBroker.Instance.Unsubscribe<NetworkWarExhaustionSnapshot>(Subscribers.OnSnapshotReceived);
+                }
+                catch
+                {
+                    // The broker clears itself when a session ends; nothing to undo then.
+                }
+            }
 
-            var tryGet = provider
-                .GetMethods(BindingFlags.Public | BindingFlags.Static)
-                .FirstOrDefault(m => m.Name == "TryGetContainer" && m.GetParameters().Length == 1
-                                     && m.GetParameters()[0].ParameterType.IsByRef);
-            if (tryGet == null)
-                return null;
-
-            var args = new object[] { null };
-            var ok = tryGet.Invoke(null, args);
-            return ok is bool found && found ? args[0] : null;
+            _network = null;
+            _sendAll = null;
+            _sendToOne = null;
+            WarExhaustionSync.ResetSession();
         }
 
-        // Called once per side. Safe to call repeatedly: it only subscribes the first time Coop is up.
-        public static void EnsureSubscribed()
+        internal static void Send(IMessage message)
         {
-            if (_subscribed)
+            if (message == null || !Available)
                 return;
 
             try
             {
-                if (FindType("Common.Messaging.MessageBroker") == null)
-                    return;
-
-                MessageBroker.Instance.Subscribe<NetworkRequestWarExhaustion>(WarExhaustionSync.OnSnapshotRequested);
-                MessageBroker.Instance.Subscribe<NetworkWarExhaustionSnapshot>(WarExhaustionSync.OnSnapshotReceived);
-                _subscribed = true;
-                SubModule.Log("Subscribed to Diplomacy war exhaustion messages.");
+                _sendAll.Invoke(_network, new object[] { message });
             }
             catch (Exception ex)
             {
-                SubModule.Log("Could not subscribe to Coop messages: " + (ex.InnerException ?? ex).Message);
+                SubModule.Log("Could not send " + message.GetType().Name + ": " + (ex.InnerException ?? ex).Message);
             }
         }
 
-        /// <summary>Sends to one peer when the network call is available, otherwise broadcasts.</summary>
-        public static void SendTo(object peer, IMessage message)
+        // Send(peer, message) goes through Coop's connection queue, so a peer that is still loading
+        // receives it after its save instead of before it.
+        internal static void SendTo(object peer, IMessage message)
         {
-            if (message == null)
-                return;
-            if (!Available)
+            if (message == null || peer == null || !Available)
                 return;
 
-            if (peer == null || _sendImmediate == null)
+            if (_sendToOne == null)
             {
                 Send(message);
                 return;
             }
 
-            try { _sendImmediate.Invoke(_network, new[] { peer, (object)message }); }
+            try
+            {
+                _sendToOne.Invoke(_network, new[] { peer, (object)message });
+            }
             catch (Exception ex)
             {
-                SubModule.Log("Could not send " + message.GetType().Name + " to the asking peer: " + (ex.InnerException ?? ex).Message);
+                SubModule.Log("Could not send " + message.GetType().Name + " to one peer: " + (ex.InnerException ?? ex).Message);
                 Send(message);
             }
         }
 
-        public static void Send(IMessage message)
+        private static MethodInfo Method(object target, string name, int parameters)
         {
-            if (message == null)
-                return;
-            if (!Available)
-                return;
+            foreach (var method in target.GetType().GetMethods(BindingFlags.Public | BindingFlags.Instance))
+            {
+                if (method.Name == name && method.GetParameters().Length == parameters)
+                    return method;
+            }
 
-            try { _sendAll.Invoke(_network, new object[] { message }); }
-            catch (Exception ex) { SubModule.Log("Could not send " + message.GetType().Name + ": " + (ex.InnerException ?? ex).Message); }
+            return null;
         }
 
-        private static Type FindType(string fullName)
+        private static MethodInfo UnicastMethod(object network)
         {
-            foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
+            foreach (var method in network.GetType().GetMethods(BindingFlags.Public | BindingFlags.Instance))
             {
-                try
-                {
-                    if (assembly.IsDynamic)
-                        continue;
-                    var type = assembly.GetType(fullName, false);
-                    if (type != null)
-                        return type;
-                }
-                catch { }
+                var parameters = method.GetParameters();
+                if (method.Name == "Send" && parameters.Length == 2 && parameters[1].ParameterType == typeof(IMessage))
+                    return method;
+            }
+
+            return null;
+        }
+
+        private static object CurrentScope()
+        {
+            var provider = SubModule.TypeIn(null, "GameInterface.ContainerProvider");
+            if (provider == null)
+                return null;
+
+            foreach (var method in provider.GetMethods(BindingFlags.Public | BindingFlags.Static))
+            {
+                if (method.Name != "TryGetContainer" || method.GetParameters().Length != 1
+                    || !method.GetParameters()[0].ParameterType.IsByRef)
+                    continue;
+
+                var args = new object[] { null };
+                if (method.Invoke(null, args) is bool found && found)
+                    return args[0];
+                return null;
+            }
+
+            return null;
+        }
+
+        // ContainerProvider.TryResolve<T> is the accessor Coop's own patches use.
+        private static T Resolve<T>() where T : class
+        {
+            var provider = SubModule.TypeIn(null, "GameInterface.ContainerProvider");
+            if (provider == null)
+                return null;
+
+            foreach (var method in provider.GetMethods(BindingFlags.Public | BindingFlags.Static))
+            {
+                if (method.Name != "TryResolve" || !method.IsGenericMethodDefinition
+                    || method.GetParameters().Length != 1 || !method.GetParameters()[0].ParameterType.IsByRef)
+                    continue;
+
+                var args = new object[] { null };
+                if (method.MakeGenericMethod(typeof(T)).Invoke(null, args) is bool found && found)
+                    return args[0] as T;
+                return null;
             }
 
             return null;

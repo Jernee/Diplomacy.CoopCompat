@@ -162,16 +162,16 @@ namespace DiplomacyCoopCompat
 
         // ---- Server side: build and push ----
 
-        private static void AfterDailyTick() => Push(force: true);
+        private static void AfterDailyTick() => Push(force: true, requester: null);
 
         private static bool PushIfDue()
         {
             if (Coop.OnServer)
-                Push(force: false);
+                Push(force: false, requester: null);
             return true;
         }
 
-        private static void Push(bool force)
+        private static void Push(bool force, object requester)
         {
             if (!Coop.OnServer)
                 return;
@@ -217,8 +217,15 @@ namespace DiplomacyCoopCompat
                 }
 
                 _lastPush = DateTime.UtcNow;
-                CoopNet.Send(new NetworkWarExhaustionSnapshot(kingdomA.ToArray(), kingdomB.ToArray(),
-                    exhaustionA.ToArray(), exhaustionB.ToArray(), rateA.ToArray(), rateB.ToArray()));
+                var message = new NetworkWarExhaustionSnapshot(kingdomA.ToArray(), kingdomB.ToArray(),
+                    exhaustionA.ToArray(), exhaustionB.ToArray(), rateA.ToArray(), rateB.ToArray());
+
+                // A player who just asked is still in Coop's join gate for a moment: answer that peer
+                // directly (SendImmediate) instead of relying on the broadcast they would miss.
+                if (requester != null)
+                    CoopNet.SendTo(requester, message);
+                else
+                    CoopNet.Send(message);
             }
             catch (Exception ex)
             {
@@ -265,7 +272,9 @@ namespace DiplomacyCoopCompat
         {
             if (!Coop.OnServer)
                 return;
-            Push(force: true);
+
+            // Coop publishes a received packet with the sending NetPeer as the payload source.
+            Push(force: true, requester: payload.Who);
         }
 
         internal static void OnSnapshotReceived(MessagePayload<NetworkWarExhaustionSnapshot> payload)

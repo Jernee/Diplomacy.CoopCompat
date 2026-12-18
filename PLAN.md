@@ -73,6 +73,10 @@ client:  NetworkRequestWarExhaustion ────────────┘   (
          WarExhaustionManager.GetWarExhaustion / .GetWarExhaustionRate answered from the mirror
 ```
 
+- A player who asks during Coop's join gate would miss a plain broadcast: `CoopServer.Send` drops packets for a
+  peer in the gate's Dropping phase (the module's own `compat/CoodszSettingsSync` says "never use network.Send
+  here" and uses `SendImmediate`). So the answer to an asking peer goes out with `INetwork.SendImmediate(peer, …)`
+  to the `NetPeer` Coop publishes as `MessagePayload.Who`; the periodic push stays a broadcast.
 - `Diplomacy.Settings.EnableWarExhaustion` is pinned **true** for the whole session on both sides, so the
   server actually computes and the PCs actually build the war panel regardless of each player's MCM setting.
 - The mirror is keyed by kingdom `StringId` pair, so it does not depend on Diplomacy's internal `MBGUID`

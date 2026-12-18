@@ -24,6 +24,7 @@ namespace DiplomacyCoopCompat
         private static bool _subscribed;
         private static object _network;
         private static MethodInfo _sendAll;
+        private static MethodInfo _sendImmediate;
         private static DateTime _nextAttempt = DateTime.MinValue;
 
         public static bool Available
@@ -80,6 +81,13 @@ namespace DiplomacyCoopCompat
                     return;
                 }
 
+                // SendImmediate(peer, message) targets one peer and bypasses Coop's join gate, which is
+                // what a reply to a player who just joined needs (CoopServer.Send drops those packets).
+                _sendImmediate = network.GetType()
+                    .GetMethods(BindingFlags.Public | BindingFlags.Instance)
+                    .FirstOrDefault(m => m.Name == "SendImmediate" && m.GetParameters().Length == 2
+                                         && m.GetParameters()[1].ParameterType == typeof(IMessage));
+
                 _sendAll = sendAll;
                 _network = network;
                 _resolved = true;
@@ -128,6 +136,28 @@ namespace DiplomacyCoopCompat
             catch (Exception ex)
             {
                 SubModule.Log("Could not subscribe to Coop messages: " + (ex.InnerException ?? ex).Message);
+            }
+        }
+
+        /// <summary>Sends to one peer when the network call is available, otherwise broadcasts.</summary>
+        public static void SendTo(object peer, IMessage message)
+        {
+            if (message == null)
+                return;
+            if (!Available)
+                return;
+
+            if (peer == null || _sendImmediate == null)
+            {
+                Send(message);
+                return;
+            }
+
+            try { _sendImmediate.Invoke(_network, new[] { peer, (object)message }); }
+            catch (Exception ex)
+            {
+                SubModule.Log("Could not send " + message.GetType().Name + " to the asking peer: " + (ex.InnerException ?? ex).Message);
+                Send(message);
             }
         }
 

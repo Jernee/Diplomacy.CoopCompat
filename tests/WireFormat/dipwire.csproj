@@ -7,7 +7,7 @@
     <NoWarn>MSB3270</NoWarn>
   </PropertyGroup>
   <ItemGroup>
-    <Reference Include="Diplomacy.CoopCompat"><HintPath>/opt/data/workspace/Diplomacy.CoopCompat/bin/Release/Diplomacy.CoopCompat.dll</HintPath></Reference>
+    <Reference Include="Diplomacy.CoopCompat"><HintPath>/opt/data/workspace/Diplomacy Coop Compat/Diplomacy.CoopCompat/bin/Release/Diplomacy.CoopCompat.dll</HintPath></Reference>
     <Reference Include="Common"><HintPath>/opt/data/builds/coop091/Common.dll</HintPath></Reference>
     <Reference Include="protobuf-net"><HintPath>/opt/data/builds/coop091/protobuf-net.dll</HintPath></Reference>
     <Reference Include="protobuf-net.Core"><HintPath>/opt/data/builds/coop091/protobuf-net.Core.dll</HintPath></Reference>

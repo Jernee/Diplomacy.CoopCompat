@@ -114,7 +114,7 @@ Phase 2 below fixes both by putting a result byte and per-type aggregates into t
 ## 3. Build
 
 ```bash
-cd /opt/data/workspace/Diplomacy.CoopCompat
+cd "/opt/data/workspace/Diplomacy Coop Compat/Diplomacy.CoopCompat"
 DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 /opt/data/dotnet9/dotnet build DiplomacyCoopCompat.csproj -c Release
 ```
 

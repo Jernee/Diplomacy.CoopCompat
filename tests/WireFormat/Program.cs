@@ -18,7 +18,7 @@ class Program
 
     static int Main()
     {
-        var asm = Assembly.LoadFrom("/opt/data/workspace/Diplomacy.CoopCompat/bin/Release/Diplomacy.CoopCompat.dll");
+        var asm = Assembly.LoadFrom("/opt/data/workspace/Diplomacy Coop Compat/Diplomacy.CoopCompat/bin/Release/Diplomacy.CoopCompat.dll");
         var snapshotType = asm.GetType("DiplomacyCoopCompat.NetworkWarExhaustionSnapshot", true);
         var requestType = asm.GetType("DiplomacyCoopCompat.NetworkRequestWarExhaustion", true);
 

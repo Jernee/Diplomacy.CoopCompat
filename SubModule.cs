@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
@@ -252,6 +253,8 @@ namespace DiplomacyCoopCompat
     internal static class Patches
     {
         public const string MessengerReason = "Messengers don't work in co-op. Go and talk to the lord in person.";
+        public const string VoteReason = "Proposes it to your kingdom. The kingdom votes and the host applies the result.";
+
         public const string PactReason = "Non-aggression pacts don't work in co-op yet.";
         public const string BreakAllianceReason = "Breaking an alliance isn't supported in co-op yet. Ask the other kingdom to end it.";
         public const string GrantFiefReason = "In co-op, give fiefs with Kingdom > Fiefs > Gift.";
@@ -274,7 +277,7 @@ namespace DiplomacyCoopCompat
             // War exhaustion is on in every co-op session: the server computes it, the PCs render the
             // server's numbers from a snapshot (WarExhaustionSync). Leaving the local setting off on a
             // PC would remove the panel, so the session pins it.
-            count += Postfix(harmony, settings, "get_EnableWarExhaustion", nameof(TrueInSession));
+            count += Postfix(harmony, settings, "get_EnableWarExhaustion", nameof(WarExhaustionFollowsHost));
             count += Postfix(harmony, settings, "get_EnableFiefFirstRight", nameof(FalseInSession));
             count += Postfix(harmony, settings, "get_EnableKingdomElimination", nameof(FalseInSession));
             // Diplomacy 1.5.4+: "Return Fief" hands a settlement back from the diplomacy screen, which would
@@ -298,6 +301,10 @@ namespace DiplomacyCoopCompat
 
             var war = SubModule.TypeIn(diplomacy, "Diplomacy.ViewModelMixin.KingdomWarItemVMMixin");
             count += Prefix(harmony, war, "ExecuteDirectAction", nameof(WarActionAsProposal));
+
+            // Both buttons only ever open a vote now, so their tooltip says that.
+            count += Postfix(harmony, truce, "UpdateActionAvailability", nameof(VoteButtonHint));
+            count += Postfix(harmony, war, "UpdateActionAvailability", nameof(VoteButtonHint));
 
             count += Prefix(harmony, SubModule.TypeIn(diplomacy, "Diplomacy.Actions.GrantFiefAction"), "CanGrantFief", nameof(CannotGrantFief));
             count += Prefix(harmony, SubModule.TypeIn(diplomacy, "Diplomacy.ViewModelMixin.KingdomClanVMMixin"), "GrantFief", nameof(BlockGrantFief));
@@ -443,6 +450,14 @@ namespace DiplomacyCoopCompat
 
         // ---- Both sides ----
 
+        // A player's PC shows war exhaustion only if the host enabled it; the host keeps its own answer.
+        private static void WarExhaustionFollowsHost(ref bool __result)
+        {
+            if (!Coop.OnPlayerPc)
+                return;
+            __result = WarExhaustionSync.HostEnabled;
+        }
+
         private static void FalseInSession(ref bool __result)
         {
             if (Coop.InSession)
@@ -503,10 +518,35 @@ namespace DiplomacyCoopCompat
             SetButton(__instance, "IsNonAggressionPactAvailable", "NonAggressionPactHint", PactReason);
         }
 
+        // Diplomacy advertises a direct action and its price. In a session the button only opens a
+        // kingdom vote, so the tooltip says that instead.
+        private static void VoteButtonHint(object __instance)
+        {
+            if (!Coop.InSession)
+                return;
+
+            try
+            {
+                var hintType = SubModule.TypeIn(SubModule.DiplomacyAssembly, "Diplomacy.Compat.HintViewModel");
+                var create = hintType?.GetMethods(BindingFlags.Public | BindingFlags.Static)
+                    .FirstOrDefault(m => m.Name == "Create" && m.GetParameters().Length == 1
+                                         && m.GetParameters()[0].ParameterType == typeof(string));
+                if (create == null)
+                    return;
+
+                var hint = create.Invoke(null, new object[] { VoteReason });
+                __instance.GetType().GetProperty("DirectActionHint")?.SetValue(__instance, hint, null);
+            }
+            catch (Exception ex)
+            {
+                SubModule.Log("Could not set the vote hint: " + ex.Message);
+            }
+        }
+
         // Diplomacy's truce item button: "Declare War", or "Break Alliance" while allied.
         private static bool TruceActionAsProposal(object __instance)
         {
-            if (!Coop.OnPlayerPc)
+            if (!Coop.InSession)
                 return true;
 
             if (HasAlliance(__instance))
@@ -528,7 +568,7 @@ namespace DiplomacyCoopCompat
         // Diplomacy's war item button: "Make Peace".
         private static bool WarActionAsProposal(object __instance)
         {
-            if (!Coop.OnPlayerPc)
+            if (!Coop.InSession)
                 return true;
 
             var kingdom = KingdomField(__instance, "_faction1");
@@ -553,6 +593,24 @@ namespace DiplomacyCoopCompat
                 return;
             }
 
+            if (IsMercenary(proposer))
+            {
+                Tell("A mercenary clan cannot propose war.");
+                return;
+            }
+
+            if (kingdom.IsAtWarWith(other))
+            {
+                Tell("Your kingdom is already at war with " + other.Name + ".");
+                return;
+            }
+
+            if (HasDecisionAgainst(kingdom, other, peace: false))
+            {
+                Tell("A war proposal is already before the kingdom.");
+                return;
+            }
+
             try
             {
                 kingdom.AddDecision(new DeclareWarDecision(proposer, other), false);
@@ -571,6 +629,24 @@ namespace DiplomacyCoopCompat
             if (proposer == null || proposer.Kingdom != kingdom)
             {
                 Tell("You are not a member of this kingdom, so you cannot propose peace.");
+                return;
+            }
+
+            if (IsMercenary(proposer))
+            {
+                Tell("A mercenary clan cannot propose peace.");
+                return;
+            }
+
+            if (!kingdom.IsAtWarWith(other))
+            {
+                Tell("Your kingdom is not at war with " + other.Name + ".");
+                return;
+            }
+
+            if (HasDecisionAgainst(kingdom, other, peace: true))
+            {
+                Tell("A peace proposal is already before the kingdom.");
                 return;
             }
 
@@ -608,6 +684,38 @@ namespace DiplomacyCoopCompat
                 return field.GetValue(viewModel) as Kingdom;
             }
             catch { return null; }
+        }
+
+        private static bool IsMercenary(object clan)
+        {
+            try { return AccessTools.Property(clan.GetType(), "IsMercenary")?.GetValue(clan, null) is bool mercenary && mercenary; }
+            catch { return false; }
+        }
+
+        // Vanilla refuses a second decision of the same kind against the same kingdom; mirrored here so
+        // a player gets that answer before sending anything.
+        private static bool HasDecisionAgainst(Kingdom kingdom, Kingdom other, bool peace)
+        {
+            try
+            {
+                var decisions = AccessTools.Property(kingdom.GetType(), "UnresolvedDecisions")?.GetValue(kingdom, null) as IEnumerable;
+                if (decisions == null)
+                    return false;
+
+                var wanted = peace ? "MakePeaceKingdomDecision" : "DeclareWarDecision";
+                foreach (var decision in decisions)
+                {
+                    if (decision == null || decision.GetType().Name != wanted)
+                        continue;
+                    if (ReferenceEquals(AccessTools.Property(decision.GetType(), "Kingdom")?.GetValue(decision, null), other))
+                        return true;
+                }
+            }
+            catch
+            {
+            }
+
+            return false;
         }
 
         private static bool HasAlliance(object viewModel)
@@ -676,7 +784,7 @@ namespace DiplomacyCoopCompat
 
         private static bool Block(string reason)
         {
-            if (!Coop.OnPlayerPc)
+            if (!Coop.InSession)
                 return true;
             Tell(reason);
             return false;
@@ -685,7 +793,7 @@ namespace DiplomacyCoopCompat
         // CanGrantFief(Clan targetClan, out string reason)
         private static bool CannotGrantFief(ref bool __result, ref string reason)
         {
-            if (!Coop.OnPlayerPc)
+            if (!Coop.InSession)
                 return true;
             reason = GrantFiefReason;
             __result = false;

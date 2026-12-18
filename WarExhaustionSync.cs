@@ -91,6 +91,9 @@ namespace DiplomacyCoopCompat
 
         // ---- Session ---- //
 
+        // The host's setting, mirrored to clients through the snapshot.
+        internal static bool HostEnabled => _state?.Enabled ?? true;
+
         internal static void ResetSession()
         {
             _state = null;

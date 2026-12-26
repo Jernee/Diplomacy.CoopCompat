@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Runs the module's own code and its real Harmony patches against stand ins for the game, Coop's session and Diplomacy, so
+    it builds and runs with no game files. The test project references it with an extern alias, so these stand ins never
+    meet the others.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="DiplomacyCoopCompat.Tests" />
+    <PackageReference Include="Lib.Harmony" Version="2.4.2" />
+    <Compile Include="..\..\ModLog.cs" Link="Module\ModLog.cs" />
+    <Compile Include="..\..\LoaderRules.cs" Link="Module\LoaderRules.cs" />
+    <Compile Include="..\..\SettingsValues.cs" Link="Module\SettingsValues.cs" />
+    <Compile Include="..\..\Features.cs" Link="Module\Features.cs" />
+    <Compile Include="..\..\Patches.cs" Link="Module\Patches.cs" />
+    <Compile Include="..\..\PcSession.cs" Link="Module\PcSession.cs" />
+    <Compile Include="..\..\DiplomacyMod.cs" Link="Module\DiplomacyMod.cs" />
+    <Compile Include="..\..\CoopLink.cs" Link="Module\CoopLink.cs" />
+    <Compile Include="..\..\Pacts.cs" Link="Module\Pacts.cs" />
+    <Compile Include="..\..\Fiefs.cs" Link="Module\Fiefs.cs" />
+    <Compile Include="..\..\Expansionism.cs" Link="Module\Expansionism.cs" />
+    <Compile Include="..\..\Requests.cs" Link="Module\Requests.cs" />
+    <Compile Include="..\..\Wars.cs" Link="Module\Wars.cs" />
+    <Compile Include="..\..\Questions.cs" Link="Module\Questions.cs" />
+    <Compile Include="..\..\Kingdoms.cs" Link="Module\Kingdoms.cs" />
+    <Compile Include="..\..\Factions.cs" Link="Module\Factions.cs" />
+    <Compile Include="..\..\Messengers.cs" Link="Module\Messengers.cs" />
+    <Compile Include="..\..\SharedState.cs" Link="Module\SharedState.cs" />
+    <Compile Include="..\..\HourlyStep.cs" Link="Module\HourlyStep.cs" />
+  </ItemGroup>
+
+</Project>

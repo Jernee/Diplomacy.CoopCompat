@@ -21,6 +21,9 @@
     <None Remove="Build.cmd;README.txt;README.md;PLAN.md" />
     <!-- tests/WireFormat is its own net9 console project; keep it out of the module build. -->
     <Compile Remove="tests/**/*.cs" />
+    <!-- v2 is a module of its own with its own projects. -->
+    <Compile Remove="v2/**" />
+    <None Remove="v2/**" />
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies.net472" Version="1.0.3" PrivateAssets="all" />
     <Reference Include="0Harmony"><HintPath>$(HarmonyDll)</HintPath><Private>false</Private></Reference>
     <Reference Include="TaleWorlds.Library"><HintPath>$(BlRefDir)\TaleWorlds.Library.dll</HintPath><Private>false</Private></Reference>

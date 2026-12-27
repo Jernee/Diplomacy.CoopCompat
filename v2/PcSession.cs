@@ -12,7 +12,7 @@ namespace DiplomacyCoopCompat
     // is off for the whole game, its own patches are back afterwards.
     internal static class PcSession
     {
-        private const string Problem = "Diplomacy Coop Compat doesn't fit this version of Diplomacy. Some of its buttons may only change your PC.";
+        internal const string Problem = "Diplomacy Coop Compat doesn't fit this version of Diplomacy. Some of its buttons may only change your PC.";
 
         private static Dictionary<PropertyInfo, object> _own;
         private static bool _patchesOff;
@@ -54,8 +54,6 @@ namespace DiplomacyCoopCompat
                     // Diplomacy only adds these two parts at the start of a game. The server's own values come later.
                     foreach (var part in _own.Keys.Where(p => p.Name == SettingsValues.KeepFief || p.Name == SettingsValues.WarExhaustion))
                         part.SetValue(settings, true);
-                    // The server may have sent its state before this PC could take it: ask now that it can.
-                    CoopLink.Current?.AskForState();
                     return;
                 }
                 // The server runs no Diplomacy, or this PC doesn't fit this Diplomacy: its rules must not change what this PC

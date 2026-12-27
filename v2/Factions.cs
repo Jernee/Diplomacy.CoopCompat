@@ -311,9 +311,9 @@ namespace DiplomacyCoopCompat
 
         // A clan can't change sides in the middle of its battle. Diplomacy starts a rebellion of AI clans on another day then.
         internal static bool PlayerInBattle(object faction, ICoopLink link) =>
-            link != null && Clans(faction).Any(clan => link.IsPlayer(clan) &&
-                (clan.Leader?.PartyBelongedTo?.MapEvent != null
-                 || (clan.AliveLords ?? Enumerable.Empty<Hero>()).Any(hero => hero != null && link.IsPlayer(hero) && hero.PartyBelongedTo?.MapEvent != null)));
+            link != null && Clans(faction).Any(clan => clan != null &&
+                ((link.IsPlayer(clan) && clan.Leader?.PartyBelongedTo?.MapEvent != null)
+                 || (clan.Heroes ?? Enumerable.Empty<Hero>()).Any(hero => hero != null && link.IsPlayer(hero) && hero.PartyBelongedTo?.MapEvent != null)));
 
         // A peace between a kingdom and its rebels ends their war, so the rebels' clans change sides.
         internal static bool RebelInBattle(Kingdom one, Kingdom other, ICoopLink link) => All().Any(faction => AtWar(faction)

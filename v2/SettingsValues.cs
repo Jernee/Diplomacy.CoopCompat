@@ -85,16 +85,19 @@ namespace DiplomacyCoopCompat
         {
             if (property.PropertyType == typeof(bool) && bool.TryParse(text, out var on))
                 return on;
-            if (property.PropertyType == typeof(int) && int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var whole))
-                return whole;
-            if (property.PropertyType != typeof(bool) && float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var number)
-                && !float.IsNaN(number) && !float.IsInfinity(number))
+            if (property.PropertyType == typeof(int))
             {
-                if (property.PropertyType == typeof(float))
-                    return number;
-                if (number == (int)number)
-                    return (int)number;
+                if (int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var whole))
+                    return whole;
+                // "500.0" is accepted, but nothing the int cannot hold or that rounds.
+                if (double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var real)
+                    && !double.IsNaN(real) && !double.IsInfinity(real)
+                    && real >= int.MinValue && real <= int.MaxValue && real == Math.Truncate(real))
+                    return (int)real;
             }
+            if (property.PropertyType == typeof(float) && float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var number)
+                && !float.IsNaN(number) && !float.IsInfinity(number))
+                return number;
             throw new RefusedException(property.Name + " has the value " + (text.Length == 0 ? "(nothing)" : text));
         }
     }

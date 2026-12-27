@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Coop.Api;
 using Coop.Api.Messaging;
 using TaleWorlds.CampaignSystem;
@@ -22,9 +23,14 @@ namespace DiplomacyCoopCompat
             OnServer<NetworkAskDiplomacyState>(message =>
             {
                 // Any connection may ask, so it may not ask more than once a second.
+                if (message.Who == null)
+                    return;
                 var now = DateTime.UtcNow;
                 if (_lastStateAsk.TryGetValue(message.Who, out var last) && (now - last).TotalSeconds < 1)
                     return;
+                if (_lastStateAsk.Count > 32)
+                    foreach (var stale in _lastStateAsk.Where(p => (now - p.Value).TotalSeconds > 60).Select(p => p.Key).ToList())
+                        _lastStateAsk.Remove(stale);
                 _lastStateAsk[message.Who] = now;
                 SendState(message.Who);
             });
@@ -48,13 +54,15 @@ namespace DiplomacyCoopCompat
 
         protected override void OnDispose()
         {
+            _lastStateAsk.Clear();
             if (CoopLink.Current == this)
                 CoopLink.Current = null;
         }
 
         private void SendState(object player) => ModLog.Guard("the players did not get Diplomacy's state", () =>
         {
-            if (ServerLoader.Started && DiplomacyMod.Settings == null)
+            // Before Diplomacy's campaign managers exist there is nothing to send.
+            if (ServerLoader.Started && (DiplomacyMod.Settings == null || Campaign.Current == null))
                 return;
             _network.SendTo(player, new NetworkDiplomacyState(ServerLoader.Started ? SharedState.Full(this) : SharedState.Off()));
         });

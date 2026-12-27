@@ -184,7 +184,7 @@ namespace DiplomacyCoopCompat
             for (var i = 0; i < fields.Count; i++)
             {
                 // The names of what belongs to one side have its number in them.
-                var field = reversed ? fields.Find(f => f.Name == SwapSide(fields[i].Name)) : fields[i];
+                var field = reversed ? fields.Find(f => string.Equals(f.Name, SwapSide(fields[i].Name), StringComparison.OrdinalIgnoreCase)) : fields[i];
                 // A field with no partner on the other side: leave it empty rather than crash the page.
                 if (field == null)
                     continue;
@@ -210,7 +210,7 @@ namespace DiplomacyCoopCompat
         // The name of the same field on the other side of the war, whatever its case.
         private static string SwapSide(string name) =>
             name.IndexOf("faction1", StringComparison.OrdinalIgnoreCase) >= 0
-                ? Regex.Replace(name, "faction1", "faction2", RegexOptions.IgnoreCase)
-                : Regex.Replace(name, "faction2", "faction1", RegexOptions.IgnoreCase);
+                ? Regex.Replace(name, "(faction)1", "${1}2", RegexOptions.IgnoreCase)
+                : Regex.Replace(name, "(faction)2", "${1}1", RegexOptions.IgnoreCase);
     }
 }

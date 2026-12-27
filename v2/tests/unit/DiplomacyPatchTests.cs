@@ -243,8 +243,8 @@ public sealed class DiplomacyPatchTests : IDisposable
         Assert.True(Saved(Settings.Instance));
         StartGame();
         Assert.False(Saved(Settings.Instance));
-        // One ask when the game starts, one from the settings save.
-        Assert.Equal((2, 1), (_link.Asked, InformationManager.Shown.Count));
+        // The settings save asks for state.
+        Assert.Equal((1, 1), (_link.Asked, InformationManager.Shown.Count));
         Assert.True(Saved("another mod's settings"));
         PcSession.End();
         Assert.True(Saved(Settings.Instance));
@@ -743,9 +743,9 @@ public sealed class DiplomacyPatchTests : IDisposable
         Assert.Equal(NotThisOne, Do("GrantFief", "vassal", ruler));
         town.Town.IsOwnerUnassigned = true;
         Assert.Equal(NotThisOne, Do("GrantFief", "vassal", ruler, "town"));
-        (town.Town.IsOwnerUnassigned, town.IsTown) = (false, false);
+        (town.Town.IsOwnerUnassigned, town.IsFortification) = (false, false);
         Assert.Equal(NotThisOne, Do("GrantFief", "vassal", ruler, "town"));
-        town.IsTown = true;
+        town.IsFortification = true;
         Assert.Null(Do("GrantFief", "vassal", ruler, "town"));
         Assert.Same(vassal, town.OwnerClan);
         Assert.Equal(NotThisOne, Do("GrantFief", "vassal", ruler, "town"));
@@ -894,15 +894,30 @@ public sealed class DiplomacyPatchTests : IDisposable
     }
 
     [Fact]
-    public void A_castle_is_refused_as_a_fief_to_give_or_return_without_a_crash()
+    public void A_castle_can_be_given_and_a_fief_with_no_town_component_is_refused_without_a_crash()
     {
         CoopSession.OnServer = true;
         var (own, _, ruler) = Ruler();
         var vassal = new Clan { Kingdom = own };
-        var castle = new Settlement { OwnerClan = own.RulingClan, IsFortification = true, IsTown = false, Town = null! };
-        (_link.Things["vassal"], _link.Things["castle"]) = (vassal, castle);
-        Assert.Equal("You can't give this fief away.", Do("GrantFief", "vassal", ruler, "castle"));
-        Assert.Equal("You can't return this fief.", Do("ReturnFief", "other", ruler, "castle"));
+        var castle = new Settlement { OwnerClan = own.RulingClan, IsFortification = true, IsTown = false };
+        var bare = new Settlement { OwnerClan = own.RulingClan, IsFortification = true, IsTown = false, Town = null! };
+        (_link.Things["vassal"], _link.Things["castle"], _link.Things["bare"]) = (vassal, castle, bare);
+        Assert.Equal("You can't give this fief away.", Do("GrantFief", "vassal", ruler, "bare"));
+        Assert.Null(Do("GrantFief", "vassal", ruler, "castle"));
+        Assert.Same(vassal, castle.OwnerClan);
+    }
+
+    [Fact]
+    public void A_broken_PC_ignores_the_servers_state()
+    {
+        PcSession.Broken = true;
+        StartSession();
+        Assert.StartsWith("Diplomacy Coop Compat doesn't fit", PcSession.Notice);
+        var full = Server(new Settings { DeclareWarInfluenceCost = 7 }, SharedState.Full);
+        Assert.False(SharedState.Receive(full, _link));
+        Assert.NotNull(Features.On);
+        Assert.Empty(Features.On);
+        Assert.Equal(new Settings().DeclareWarInfluenceCost, Settings.Instance.DeclareWarInfluenceCost);
     }
 
     [Fact]
@@ -921,7 +936,7 @@ public sealed class DiplomacyPatchTests : IDisposable
         // A late real answer after the timeout is ignored too.
         Requests.Answered("late", id);
         Assert.Equal([Requests.NoAnswerInTime], InformationManager.Shown);
-        Assert.False(Requests.Ask(Requests.MakePeace, KingdomTruceItemVMMixin.Other, done: "done") == false);
+        Assert.True(Requests.Ask(Requests.MakePeace, KingdomTruceItemVMMixin.Other, done: "done"));
         var next = _link.RequestIds[^1];
         Assert.NotEqual(id, next);
         Requests.Answered(null, next);
@@ -941,10 +956,9 @@ public sealed class DiplomacyPatchTests : IDisposable
     {
         var (own, lead, member) = Rebels();
         var faction = Found(new AbdicationFaction(lead), member);
-        // The clan leader is not a player; a player in the clan is in a battle.
+        // Neither the clan nor its leader is a player: a player hero in the clan is in a battle.
         var vassalPlayer = new Hero { Clan = member, PartyBelongedTo = new MobileParty { MapEvent = "battle" } };
-        member.AliveLords.Add(vassalPlayer);
-        _link.Players.Add(member);
+        member.Heroes.Add(vassalPlayer);
         _link.Players.Add(vassalPlayer);
         Assert.True(Factions.PlayerInBattle(faction, _link));
         vassalPlayer.PartyBelongedTo = null;

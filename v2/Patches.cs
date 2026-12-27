@@ -241,7 +241,8 @@ namespace DiplomacyCoopCompat
         {
             var leader = kingdom?.Leader;
             // With no leader yet, the ruling clan decides who the heir is: a player's ruling clan still waits for the player.
-            if (!CoopSession.OnPlayerPc && !(CoopSession.OnServer && leader?.IsAlive != true && CoopLink.MayBePlayer(leader ?? (object)kingdom?.RulingClan)))
+            if (!CoopSession.OnPlayerPc && !(CoopSession.OnServer && leader?.IsAlive != true
+                && (CoopLink.MayBePlayer(leader) || CoopLink.MayBePlayer(kingdom?.RulingClan))))
                 return true;
             __result = leader?.IsAlive == true;
             return false;
@@ -273,12 +274,14 @@ namespace DiplomacyCoopCompat
             if (!PcSession.Active || settings.GetType().FullName != "Diplomacy.Settings")
                 return true;
             var message = "In co-op the server's Diplomacy settings are used. Yours are back when you leave.";
-            if (!CoopSession.HasApi)
+            if (PcSession.Broken)
+                message = PcSession.Problem;
+            else if (!CoopSession.HasApi)
                 message = Features.OffIn019;
             else if (CoopSession.HostsHere)
                 message = Features.NoServer;
             InformationManager.DisplayMessage(new InformationMessage(message));
-            if (!CoopSession.HostsHere)
+            if (!CoopSession.HostsHere && !PcSession.Broken)
                 CoopLink.Current?.AskForState();
             __result = true;
             return false;
@@ -351,7 +354,7 @@ namespace DiplomacyCoopCompat
 
         private static bool RuledByAPlayer(object item)
         {
-            var other = item == null ? null : DiplomacyMod.Field<Kingdom>(item, "_faction2");
+            var other = item == null ? null : Other(item);
             return other?.Leader != null && CoopLink.Current?.IsPlayer(other.Leader) == true;
         }
 

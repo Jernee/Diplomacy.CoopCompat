@@ -76,7 +76,7 @@ namespace DiplomacyCoopCompat
         private static DateTime _waitUntil;
 
         private const int SecondsToAnswer = 30;
-        internal const string NoAnswerInTime = "The server did not answer in time. Try again.";
+        internal const string NoAnswerInTime = "The server has not answered yet. Check whether it worked before you try again.";
 
         // The server makes a pact for a player who asked for it. Any other pact with a player's kingdom is stopped.
         internal static bool MakingPact { get; private set; }
@@ -241,7 +241,7 @@ namespace DiplomacyCoopCompat
             if (!link.TryGet<Clan>(request.TargetId, out var clan) || clan.Kingdom != player.Clan.Kingdom)
                 return ClanGone;
             // Diplomacy only offers the right ones, so it doesn't look at the fief again.
-            if (!link.TryGet<Settlement>(request.SettlementId, out var fief) || !fief.IsTown || fief.OwnerClan != player.Clan || fief.Town.IsOwnerUnassigned)
+            if (!link.TryGet<Settlement>(request.SettlementId, out var fief) || !fief.IsFortification || fief.OwnerClan != player.Clan || fief.Town == null || fief.Town.IsOwnerUnassigned)
                 return "You can't give this fief away.";
             var answer = new object[] { clan, null };
             if (!(bool)DiplomacyMod.Call(Fief, "CanGrantFief", answer))
@@ -269,7 +269,7 @@ namespace DiplomacyCoopCompat
         {
             if (!link.TryGet<Kingdom>(request.TargetId, out var kingdom))
                 return KingdomGone;
-            if (!link.TryGet<Settlement>(request.SettlementId, out var fief) || !fief.IsTown || fief.Town.IsOwnerUnassigned)
+            if (!link.TryGet<Settlement>(request.SettlementId, out var fief) || !fief.IsFortification || fief.Town == null || fief.Town.IsOwnerUnassigned)
                 return "You can't return this fief.";
             var answer = new object[] { fief, kingdom, null };
             if (!(bool)DiplomacyMod.Call(Return, "CanReturnFief", answer))
@@ -340,6 +340,7 @@ namespace DiplomacyCoopCompat
             if (!Waiting || (id != 0 && id != _waitingId))
                 return;
             Waiting = false;
+            _waitingId = 0;
             if ((reason ?? _done) != null)
                 InformationManager.DisplayMessage(new InformationMessage(reason ?? _done));
             if (reason == null)
@@ -352,6 +353,7 @@ namespace DiplomacyCoopCompat
             if (!Waiting || now < _waitUntil)
                 return;
             Waiting = false;
+            _waitingId = 0;
             InformationManager.DisplayMessage(new InformationMessage(NoAnswerInTime));
         }
 

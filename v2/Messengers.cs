@@ -176,16 +176,17 @@ namespace DiplomacyCoopCompat
                 return false;
             var holder = Holder;
             var trackerType = Tracker;
-            var tracker = Held();
-            if (holder == null || trackerType == null || tracker == null || player.PartyBelongedTo == null
+            if (holder == null || trackerType == null || player.PartyBelongedTo == null
                 || !link.TryGetId(player.PartyBelongedTo.Party, out var own) || !link.TryGetId(party.Party, out var theirs))
-                return false;
-            var isEngager = trackerType.GetMethod("IsEngagerParty", DiplomacyMod.Any);
-            var tryEngage = holder.GetMethod("TryEngage", DiplomacyMod.Any);
-            if (isEngager == null || tryEngage == null)
                 return false;
             try
             {
+                if (!(Held() is object tracker))
+                    return false;
+                var isEngager = trackerType.GetMethod("IsEngagerParty", DiplomacyMod.Any);
+                var tryEngage = holder.GetMethod("TryEngage", DiplomacyMod.Any);
+                if (isEngager == null || tryEngage == null)
+                    return false;
                 // Coop already holds it for this player, and lets go by itself.
                 if ((bool)isEngager.Invoke(tracker, new object[] { theirs, own }))
                     return true;

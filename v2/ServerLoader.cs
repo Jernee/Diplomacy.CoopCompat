@@ -39,7 +39,7 @@ namespace DiplomacyCoopCompat
             var coop = Bin(modules.Any(m => m.Id == "Coop") ? "Coop" : "CoopNightly", Common.ConfigName);
             if (!File.Exists(Path.Combine(coop, "Coop.Api.dll")))
             {
-                ModLog.Write("WARNING: Diplomacy is off on this server and for its players. It needs a newer Coop than this one (0.1.10 or later).");
+                ModLog.Write("WARNING: Diplomacy is off on this server and for its players. It needs a newer Coop than this one (a Coop nightly with Coop.Api).");
                 return;
             }
 

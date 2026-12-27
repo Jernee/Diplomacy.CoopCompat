@@ -150,11 +150,11 @@ GPL-3.0, the same as your repo and my v1.1.1. Diplomacy itself is CC BY-NC-SA 4.
 
 ## 9. Changes in this fork since the handover (v2.0.1)
 
-- The state handshake no longer leaves a PC waiting forever: a PC asks for the server's state when its game starts and every three seconds while it has none yet, and a broken PC (`PcSession.Broken`) turns Diplomacy off rather than running it with missing patches.
+- The state handshake no longer leaves a PC waiting forever: from the first tick after loading the PC asks for the server's state while it has none yet, backing off from 3 s up to a minute; a broken PC (`PcSession.Broken`) stays off whatever the server sends.
 - Clicks carry an id and time out after 30 seconds; a late answer changes nothing.
 - A messenger can only be answered after it arrives, by a lord who is alive and not a player's hero; the hold's reflection is null-checked.
 - Server state (questions, sent state, faction endings, "players are back") is reset on `OnGameStart`.
-- `GrantFief` / `ReturnFief` only accept towns (a castle has no `Town`), and `PlayerInBattle` also looks at a player's other heroes in the clan.
+- `GrantFief` / `ReturnFief` still accept towns and castles (`IsFortification`) and refuse a fief that has no `Town` component; `PlayerInBattle` also looks at a player's heroes in the clan (`Clan.Heroes`), not only the leader.
 - `NetworkAskDiplomacyState` is limited to one per second per connection; sending state is guarded.
 - Hardening: unknown war record kinds, `{=!}` text, case-insensitive faction swaps, null-safe ruler checks, whole-number settings parsed as `int`, the peace replacement path is guarded.
 - `LICENSE.txt` is the full GPL-3.0 text. `Coop 0.1.10` is now described as "a Coop nightly with `Coop.Api`". Version raised to v2.0.1.

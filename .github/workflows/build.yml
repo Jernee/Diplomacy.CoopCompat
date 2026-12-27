@@ -49,9 +49,10 @@ jobs:
       - name: Build module
         run: dotnet build v2/DiplomacyCoopCompat.csproj -c Release -p:GameBin="$PWD/refs" -p:CoopBin="$PWD/coopbin"
 
-      # The nightly Coop API contract is not on NuGet. Two repository secrets carry its DLLs as base64:
-      # COOP_API_B64 = Coop.Api.dll, COOP_API_ANALYZERS_B64 = Coop.Api.Analyzers.dll, both from the
-      # installed Coop nightly's bin\Win64_Shipping_Client folder. Fork PRs have no secrets, so they skip the addon.
+      # The nightly Coop API contract is not on NuGet. Repository secrets carry its DLLs as base64:
+      # COOP_API_B64 = Coop.Api.dll, COOP_API_ANALYZERS_B64_1 + _2 = Coop.Api.Analyzers.dll split in half
+      # (a GitHub secret holds at most 48 KB), both from a Coop nightly's bin\Win64_Shipping_Client.
+      # Fork PRs have no secrets, so they skip the addon.
       - name: Check for Coop API secrets
         id: coop
         env:
@@ -68,11 +69,12 @@ jobs:
         if: steps.coop.outputs.have == 'true'
         env:
           COOP_API_B64: ${{ secrets.COOP_API_B64 }}
-          COOP_API_ANALYZERS_B64: ${{ secrets.COOP_API_ANALYZERS_B64 }}
+          COOP_API_ANALYZERS_B64_1: ${{ secrets.COOP_API_ANALYZERS_B64_1 }}
+          COOP_API_ANALYZERS_B64_2: ${{ secrets.COOP_API_ANALYZERS_B64_2 }}
         run: |
           set -euo pipefail
           echo "$COOP_API_B64" | base64 -d > coopbin/Coop.Api.dll
-          echo "$COOP_API_ANALYZERS_B64" | base64 -d > coopbin/Coop.Api.Analyzers.dll
+          printf '%s%s' "$COOP_API_ANALYZERS_B64_1" "$COOP_API_ANALYZERS_B64_2" | base64 -d > coopbin/Coop.Api.Analyzers.dll
           test -s coopbin/Coop.Api.dll
           test -s coopbin/Coop.Api.Analyzers.dll
           dotnet build v2/Addon/DiplomacyCoopAddon.csproj -c Release -p:GameBin="$PWD/refs" -p:CoopBin="$PWD/coopbin"

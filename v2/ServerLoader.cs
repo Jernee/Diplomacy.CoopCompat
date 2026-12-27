@@ -87,6 +87,10 @@ namespace DiplomacyCoopCompat
         internal static void OnGameStart(Game game, IGameStarter starter)
         {
             Messengers.Forget();
+            Questions.Forget();
+            SharedState.Forget();
+            Factions.Forget();
+            CoopLink.PlayersAreBack = false;
             var campaign = (CampaignGameStarter)starter;
             campaign.AddBehavior(new HourlyPush());
             DiplomacyMod.CallOn(_diplomacy, "OnGameStart", game, starter);

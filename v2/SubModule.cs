@@ -15,6 +15,7 @@ namespace DiplomacyCoopCompat
     public sealed class SubModule : MBSubModuleBase
     {
         private bool _done;
+        private static DateTime _nextAsk = DateTime.MinValue;
 
         // Every module's DLLs are loaded by now.
         protected override void OnBeforeInitialModuleScreenSetAsRoot()
@@ -67,6 +68,13 @@ namespace DiplomacyCoopCompat
             // Coop loads behind its loading screen while the map already runs, after a new character and while a player catches up.
             if (LoadingWindow.IsLoadingWindowActive)
                 return;
+            Requests.Expire(DateTime.UtcNow);
+            // A missed or failed full state leaves the buttons waiting: ask again, at most every three seconds.
+            if (PcSession.Active && Features.On == null && CoopSession.HasApi && !CoopSession.HostsHere && DateTime.UtcNow >= _nextAsk)
+            {
+                _nextAsk = DateTime.UtcNow.AddSeconds(3);
+                CoopLink.Current?.AskForState();
+            }
             Questions.ShowNext();
             if (PcSession.Notice == null)
                 return;

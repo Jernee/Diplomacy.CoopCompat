@@ -142,12 +142,21 @@ namespace DiplomacyCoopCompat
             if (answer.Amount == TalkIsOver)
             {
                 // With the id, so it lets go only of what this very talk holds.
-                if (Holder != null && Held() is object tracker)
-                    Holder.GetMethod("EndEngagement", new[] { Tracker, typeof(object), typeof(string), typeof(bool) })
-                        .Invoke(null, new[] { tracker, answer.Who, answer.TargetId, true });
+                try
+                {
+                    var end = Holder?.GetMethod("EndEngagement", new[] { Tracker, typeof(object), typeof(string), typeof(bool) });
+                    if (end != null && Held() is object tracker)
+                        end.Invoke(null, new[] { tracker, answer.Who, answer.TargetId, true });
+                }
+                catch (Exception e)
+                {
+                    ModLog.Write("WARNING: the talk could not be ended: " + e);
+                }
                 return null;
             }
-            var trip = Trips.FirstOrDefault(t => t.From == player && link.TryGetId(t.To, out var lord) && Id(t, lord) == answer.TargetId);
+            // Only a messenger that has arrived, whose lord is alive and not a player's, can be answered.
+            var trip = Trips.FirstOrDefault(t => t.From == player && t.To != null && t.To.IsAlive && t.Arrives.IsPast && !link.IsPlayer(t.To)
+                && link.TryGetId(t.To, out var lord) && Id(t, lord) == answer.TargetId);
             if (trip == null)
                 return "This messenger is no longer there.";
             Trips.Remove(trip);
@@ -165,13 +174,28 @@ namespace DiplomacyCoopCompat
             // The lord can ride with a player, whose party never stops for someone else's talk. And a battle can have begun since they said yes.
             if (link.IsPlayer(party) || !Free(lord))
                 return false;
-            if (Holder == null || !(Held() is object tracker) || player.PartyBelongedTo == null
+            var holder = Holder;
+            var trackerType = Tracker;
+            var tracker = Held();
+            if (holder == null || trackerType == null || tracker == null || player.PartyBelongedTo == null
                 || !link.TryGetId(player.PartyBelongedTo.Party, out var own) || !link.TryGetId(party.Party, out var theirs))
                 return false;
-            // Coop already holds it for this player, and lets go by itself.
-            if ((bool)Tracker.GetMethod("IsEngagerParty", DiplomacyMod.Any).Invoke(tracker, new object[] { theirs, own }))
-                return true;
-            return (bool)Holder.GetMethod("TryEngage", DiplomacyMod.Any).Invoke(null, new[] { tracker, answer.Who, own, party, theirs, false, answer.TargetId });
+            var isEngager = trackerType.GetMethod("IsEngagerParty", DiplomacyMod.Any);
+            var tryEngage = holder.GetMethod("TryEngage", DiplomacyMod.Any);
+            if (isEngager == null || tryEngage == null)
+                return false;
+            try
+            {
+                // Coop already holds it for this player, and lets go by itself.
+                if ((bool)isEngager.Invoke(tracker, new object[] { theirs, own }))
+                    return true;
+                return (bool)tryEngage.Invoke(null, new[] { tracker, answer.Who, own, party, theirs, false, answer.TargetId });
+            }
+            catch (Exception e)
+            {
+                ModLog.Write("WARNING: the messenger could not be held: " + e);
+                return false;
+            }
         }
 
         private static Type Holder => AccessTools.TypeByName("GameInterface.Services.MapEvents.ConversationPartyHold");

@@ -49,16 +49,19 @@ namespace DiplomacyCoopCompat
                 var settings = DiplomacyMod.Settings;
                 _own = SettingsValues.All(settings).ToDictionary(p => p, p => p.GetValue(settings));
                 SettingsValues.TurnOffUnbuilt(settings);
-                if (CoopSession.HasApi && !CoopSession.HostsHere)
+                if (!Broken && CoopSession.HasApi && !CoopSession.HostsHere)
                 {
                     // Diplomacy only adds these two parts at the start of a game. The server's own values come later.
                     foreach (var part in _own.Keys.Where(p => p.Name == SettingsValues.KeepFief || p.Name == SettingsValues.WarExhaustion))
                         part.SetValue(settings, true);
+                    // The server may have sent its state before this PC could take it: ask now that it can.
+                    CoopLink.Current?.AskForState();
                     return;
                 }
-                // The server runs no Diplomacy, so its rules must not change what this PC shows or works out either.
+                // The server runs no Diplomacy, or this PC doesn't fit this Diplomacy: its rules must not change what this PC
+                // shows or works out either.
                 Features.On = new string[0];
-                Notice = CoopSession.HasApi ? Features.NoServer : Features.OffIn019;
+                Notice = Broken ? Problem : (CoopSession.HasApi ? Features.NoServer : Features.OffIn019);
                 _patchesOff = true;
                 MainPatches("Remove");
             });

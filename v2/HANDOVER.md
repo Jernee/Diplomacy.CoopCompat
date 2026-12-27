@@ -24,7 +24,7 @@ New here? [GUIDE.md](GUIDE.md) shows how to work on this with your agents, with 
 | P4, civil wars | Built, in `Factions.cs` |
 | Messengers stay off | Built, in `Messengers.cs` |
 
-My advice is to go on from `v2` and drop the older files in the root once v2 runs for you. I left your files alone. The only change outside this folder is three lines in your csproj, so your build doesn't pick up the files in `v2`.
+My advice is to go on from `v2` and drop the older files in the root once v2 runs for you. I left your files alone. The only changes outside this folder are the new `AGENTS.md` and three lines in your csproj, so your build doesn't pick up the files in `v2`.
 
 ## 3. How it works
 
@@ -147,3 +147,14 @@ For the game, use the official dedicated server through its Server GUI. The READ
 ## 8. Licence
 
 GPL-3.0, the same as your repo and my v1.1.1. Diplomacy itself is CC BY-NC-SA 4.0, so don't copy its code or files into this module. The stand ins in `tests/harness` only have its names.
+
+## 9. Changes in this fork since the handover (v2.0.1)
+
+- The state handshake no longer leaves a PC waiting forever: a PC asks for the server's state when its game starts and every three seconds while it has none yet, and a broken PC (`PcSession.Broken`) turns Diplomacy off rather than running it with missing patches.
+- Clicks carry an id and time out after 30 seconds; a late answer changes nothing.
+- A messenger can only be answered after it arrives, by a lord who is alive and not a player's hero; the hold's reflection is null-checked.
+- Server state (questions, sent state, faction endings, "players are back") is reset on `OnGameStart`.
+- `GrantFief` / `ReturnFief` only accept towns (a castle has no `Town`), and `PlayerInBattle` also looks at a player's other heroes in the clan.
+- `NetworkAskDiplomacyState` is limited to one per second per connection; sending state is guarded.
+- Hardening: unknown war record kinds, `{=!}` text, case-insensitive faction swaps, null-safe ruler checks, whole-number settings parsed as `int`, the peace replacement path is guarded.
+- `LICENSE.txt` is the full GPL-3.0 text. `Coop 0.1.10` is now described as "a Coop nightly with `Coop.Api`". Version raised to v2.0.1.

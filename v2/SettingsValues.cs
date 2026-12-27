@@ -85,6 +85,8 @@ namespace DiplomacyCoopCompat
         {
             if (property.PropertyType == typeof(bool) && bool.TryParse(text, out var on))
                 return on;
+            if (property.PropertyType == typeof(int) && int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var whole))
+                return whole;
             if (property.PropertyType != typeof(bool) && float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var number)
                 && !float.IsNaN(number) && !float.IsInfinity(number))
             {

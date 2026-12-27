@@ -40,6 +40,8 @@ namespace DiplomacyCoopCompat
         [ProtoMember(3)] public readonly string SettlementId;
         [ProtoMember(4)] public readonly int Amount;
         [ProtoMember(5)] public readonly string Name;
+        // Added in v2.0.1: the PC's click number, echoed on the answer.
+        [ProtoMember(6)] public readonly int Id;
 
         internal NetworkDiplomacyRequest(Request request)
         {
@@ -48,9 +50,10 @@ namespace DiplomacyCoopCompat
             SettlementId = request.SettlementId;
             Amount = request.Amount;
             Name = request.Name;
+            Id = request.Id;
         }
 
-        internal Request Read() => new Request { Kind = Kind, TargetId = TargetId, SettlementId = SettlementId, Amount = Amount, Name = Name };
+        internal Request Read() => new Request { Kind = Kind, TargetId = TargetId, SettlementId = SettlementId, Amount = Amount, Name = Name, Id = Id };
     }
 
     // Server to that player, once for each request. Reason is null when it was done.
@@ -58,8 +61,9 @@ namespace DiplomacyCoopCompat
     public readonly struct NetworkDiplomacyAnswer : ICommand
     {
         [ProtoMember(1)] public readonly string Reason;
+        [ProtoMember(2)] public readonly int Id;
 
-        internal NetworkDiplomacyAnswer(string reason) => Reason = reason;
+        internal NetworkDiplomacyAnswer(string reason, int id) => (Reason, Id) = (reason, id);
     }
 
     // Server to one player. Without an id it is only news.

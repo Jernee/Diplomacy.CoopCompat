@@ -2,7 +2,7 @@
 <Module>
     <Name value="Diplomacy Coop Compat"/>
     <Id value="Diplomacy.CoopCompat"/>
-    <Version value="v2.0.0"/>
+    <Version value="v2.0.1"/>
     <ModuleType value="Community"/>
     <Official value="false"/>
     <DefaultModule value="false"/>

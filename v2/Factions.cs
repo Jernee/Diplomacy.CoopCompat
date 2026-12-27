@@ -229,6 +229,9 @@ namespace DiplomacyCoopCompat
         // On the server, right after Diplomacy ended a civil war.
         internal static void Ended(object faction, bool rebelsWon) => Endings[Parent(faction)] = (SharedState.Stamp(CampaignTime.Now), rebelsWon);
 
+        // A new campaign in this process: nothing from the last one.
+        internal static void Forget() => Endings.Clear();
+
         // What a player's request says about a faction. A clan leads at most one of each kind.
         internal static bool Ask(string kind, object faction, string name = null, string done = null) =>
             Requests.Ask(kind, Sponsor(faction), amount: Demand(faction), name: name, done: done);
@@ -308,7 +311,9 @@ namespace DiplomacyCoopCompat
 
         // A clan can't change sides in the middle of its battle. Diplomacy starts a rebellion of AI clans on another day then.
         internal static bool PlayerInBattle(object faction, ICoopLink link) =>
-            link != null && Clans(faction).Any(clan => link.IsPlayer(clan) && clan.Leader?.PartyBelongedTo?.MapEvent != null);
+            link != null && Clans(faction).Any(clan => link.IsPlayer(clan) &&
+                (clan.Leader?.PartyBelongedTo?.MapEvent != null
+                 || (clan.AliveLords ?? Enumerable.Empty<Hero>()).Any(hero => hero != null && link.IsPlayer(hero) && hero.PartyBelongedTo?.MapEvent != null)));
 
         // A peace between a kingdom and its rebels ends their war, so the rebels' clans change sides.
         internal static bool RebelInBattle(Kingdom one, Kingdom other, ICoopLink link) => All().Any(faction => AtWar(faction)

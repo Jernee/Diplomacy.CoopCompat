@@ -41,6 +41,13 @@ namespace DiplomacyCoopCompat
                 link.SendToAll(push);
         }
 
+        // A new campaign in this process: nothing sent before counts.
+        internal static void Forget()
+        {
+            _sent.Clear();
+            _quietChecks = 0;
+        }
+
         // Since the last call. Null when no player's PC needs anything. The first one after a start has all of it.
         internal static Push Changes(ICoopLink link)
         {

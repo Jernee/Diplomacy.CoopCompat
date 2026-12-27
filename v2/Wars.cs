@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Runtime.Serialization;
 using System.Text.RegularExpressions;
 using TaleWorlds.CampaignSystem;
@@ -180,7 +181,11 @@ namespace DiplomacyCoopCompat
             var fields = Values(type);
             if (fields.Count == 0 || parts.Length != fields.Count + 1)
                 return null;
+#if NET8_0_OR_GREATER
+            var entry = RuntimeHelpers.GetUninitializedObject(type);
+#else
             var entry = FormatterServices.GetUninitializedObject(type);
+#endif
             for (var i = 0; i < fields.Count; i++)
             {
                 // The names of what belongs to one side have its number in them.

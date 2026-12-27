@@ -23,7 +23,7 @@ namespace DiplomacyCoopCompat
         // Until it is disposed, that player is the game's own main hero. Null when the connection has no player or Diplomacy doesn't run.
         IDisposable ActAs(object connection, out Hero player);
         // To a click on a button. Null when it was done.
-        void Answer(object connection, string reason);
+        void Answer(object connection, string reason, int id);
         // One line on that player's screen.
         void Tell(object connection, string text);
     }

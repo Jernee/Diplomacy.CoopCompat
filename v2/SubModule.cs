@@ -15,6 +15,8 @@ namespace DiplomacyCoopCompat
     public sealed class SubModule : MBSubModuleBase
     {
         private bool _done;
+        private static DateTime _nextAsk = DateTime.MinValue;
+        private static int _askDelay = 3;
 
         // Every module's DLLs are loaded by now.
         protected override void OnBeforeInitialModuleScreenSetAsRoot()
@@ -62,11 +64,23 @@ namespace DiplomacyCoopCompat
             // The server can end the player's kingdom while its page is open, and that page reads the kingdom every frame.
             if (PcSession.Active && GameStateManager.Current?.ActiveState is KingdomState && Clan.PlayerClan?.Kingdom == null)
                 GameStateManager.Current.PopState(0);
+            // Most buttons are on the kingdom page, not the map: the timeout has to run there too.
+            if (PcSession.Active)
+                Requests.Expire(DateTime.UtcNow);
             if (!(PcSession.Active || PcSession.Notice != null) || !(GameStateManager.Current?.ActiveState is MapState))
                 return;
             // Coop loads behind its loading screen while the map already runs, after a new character and while a player catches up.
             if (LoadingWindow.IsLoadingWindowActive)
                 return;
+            if (PcSession.Active && Features.On != null)
+                (_askDelay, _nextAsk) = (3, DateTime.MinValue);
+            // A missed or failed full state leaves the buttons waiting: ask again, backing off up to a minute.
+            if (PcSession.Active && !PcSession.Broken && Features.On == null && CoopSession.HasApi && !CoopSession.HostsHere && DateTime.UtcNow >= _nextAsk)
+            {
+                _nextAsk = DateTime.UtcNow.AddSeconds(_askDelay);
+                _askDelay = Math.Min(_askDelay * 2, 60);
+                ModLog.Guard("the server could not be asked for Diplomacy's state", () => CoopLink.Current?.AskForState());
+            }
             Questions.ShowNext();
             if (PcSession.Notice == null)
                 return;
@@ -78,6 +92,7 @@ namespace DiplomacyCoopCompat
         {
             base.OnGameEnd(game);
             PcSession.End();
+            (_askDelay, _nextAsk) = (3, DateTime.MinValue);
         }
     }
 }

@@ -223,7 +223,15 @@ namespace DiplomacyCoopCompat
         {
             if (!CoopSession.OnServer)
                 return true;
-            Questions.MakePeace(__args);
+            try
+            {
+                Questions.MakePeace(__args);
+            }
+            catch (Exception e)
+            {
+                // Never let this escape into Diplomacy's daily tick; the original would run an unsafe server popup.
+                ModLog.Write("WARNING: the peace offer could not be handled: " + e);
+            }
             return false;
         }
 
@@ -232,7 +240,9 @@ namespace DiplomacyCoopCompat
         private static bool OnlyReportRuler(Kingdom kingdom, ref bool __result)
         {
             var leader = kingdom?.Leader;
-            if (!CoopSession.OnPlayerPc && !(CoopSession.OnServer && leader?.IsAlive == false && CoopLink.MayBePlayer(leader)))
+            // With no leader yet, the ruling clan decides who the heir is: a player's ruling clan still waits for the player.
+            if (!CoopSession.OnPlayerPc && !(CoopSession.OnServer && leader?.IsAlive != true
+                && (CoopLink.MayBePlayer(leader) || CoopLink.MayBePlayer(kingdom?.RulingClan))))
                 return true;
             __result = leader?.IsAlive == true;
             return false;
@@ -264,12 +274,14 @@ namespace DiplomacyCoopCompat
             if (!PcSession.Active || settings.GetType().FullName != "Diplomacy.Settings")
                 return true;
             var message = "In co-op the server's Diplomacy settings are used. Yours are back when you leave.";
-            if (!CoopSession.HasApi)
+            if (PcSession.Broken)
+                message = PcSession.Problem;
+            else if (!CoopSession.HasApi)
                 message = Features.OffIn019;
             else if (CoopSession.HostsHere)
                 message = Features.NoServer;
             InformationManager.DisplayMessage(new InformationMessage(message));
-            if (!CoopSession.HostsHere)
+            if (!CoopSession.HostsHere && !PcSession.Broken)
                 CoopLink.Current?.AskForState();
             __result = true;
             return false;
@@ -340,7 +352,11 @@ namespace DiplomacyCoopCompat
 
         private static Kingdom Other(object item) => DiplomacyMod.Field<Kingdom>(item, "_faction2");
 
-        private static bool RuledByAPlayer(object item) => CoopLink.Current?.IsPlayer(Other(item).Leader) == true;
+        private static bool RuledByAPlayer(object item)
+        {
+            var other = item == null ? null : Other(item);
+            return other?.Leader != null && CoopLink.Current?.IsPlayer(other.Leader) == true;
+        }
 
         // The same button declares war or, with an ally, breaks the alliance. Diplomacy leaves that one open to every member.
         private static string WhyNotFromPeace(object item, out string kind)

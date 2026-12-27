@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.Serialization;
+using System.Text.RegularExpressions;
 using TaleWorlds.CampaignSystem;
 using TaleWorlds.Localization;
 
@@ -173,21 +174,27 @@ namespace DiplomacyCoopCompat
         {
             var parts = line.Split('|');
             var type = DiplomacyMod.Find(Entries + parts[0]);
+            // A record kind this PC's Diplomacy doesn't have: the score already counts it.
+            if (type == null)
+                return null;
             var fields = Values(type);
+            if (fields.Count == 0 || parts.Length != fields.Count + 1)
+                return null;
             var entry = FormatterServices.GetUninitializedObject(type);
             for (var i = 0; i < fields.Count; i++)
             {
                 // The names of what belongs to one side have its number in them.
-                var name = fields[i].Name;
-                var otherSide = name.Contains("faction1") ? name.Replace("faction1", "faction2") : name.Replace("faction2", "faction1");
-                var field = reversed ? fields.Find(f => f.Name == otherSide) : fields[i];
+                var field = reversed ? fields.Find(f => string.Equals(f.Name, SwapSide(fields[i].Name), StringComparison.OrdinalIgnoreCase)) : fields[i];
+                // A field with no partner on the other side: leave it empty rather than crash the page.
+                if (field == null)
+                    continue;
                 var text = parts[i + 1];
                 if (text.Length == 0)
                     continue;
                 if (field.FieldType == typeof(CampaignTime))
                     field.SetValue(entry, SharedState.Time(text));
                 else if (field.FieldType == typeof(TextObject))
-                    field.SetValue(entry, new TextObject(Uri.UnescapeDataString(text.Substring(1))));
+                    field.SetValue(entry, new TextObject("{=!}" + Uri.UnescapeDataString(text.Substring(1))));
                 else if (field.FieldType.IsValueType)
                     field.SetValue(entry, SettingsValues.Value(field.FieldType, int.Parse(text, CultureInfo.InvariantCulture)));
                 else if (link.TryGet<object>(text, out var thing) && field.FieldType.IsInstanceOfType(thing))
@@ -199,5 +206,11 @@ namespace DiplomacyCoopCompat
         }
 
         private static string Number(object value) => SettingsValues.Bits(value).ToString(CultureInfo.InvariantCulture);
+
+        // The name of the same field on the other side of the war, whatever its case.
+        private static string SwapSide(string name) =>
+            name.IndexOf("faction1", StringComparison.OrdinalIgnoreCase) >= 0
+                ? Regex.Replace(name, "(faction)1", "${1}2", RegexOptions.IgnoreCase)
+                : Regex.Replace(name, "(faction)2", "${1}1", RegexOptions.IgnoreCase);
     }
 }

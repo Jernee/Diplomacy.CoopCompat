@@ -20,6 +20,8 @@ namespace DiplomacyCoopCompat
         internal int Amount;
         // The connection it came from, set on the server.
         internal object Who;
+        // Matches the answer to this ask; 0 for a question reply.
+        internal int Id;
     }
 
     // A Diplomacy button on a player's PC asks the server, which checks everything again and answers once.
@@ -70,6 +72,11 @@ namespace DiplomacyCoopCompat
         internal static bool Waiting { get; private set; }
 
         private static string _done;
+        private static int _nextId, _waitingId;
+        private static DateTime _waitUntil;
+
+        private const int SecondsToAnswer = 30;
+        internal const string NoAnswerInTime = "The server has not answered yet. Check whether it worked before you try again.";
 
         // The server makes a pact for a player who asked for it. Any other pact with a player's kingdom is stopped.
         internal static bool MakingPact { get; private set; }
@@ -90,7 +97,7 @@ namespace DiplomacyCoopCompat
             if (reason == null)
                 ModLog.Guard("the players did not get Diplomacy's changes", () => SharedState.SendChanges(link));
             if (request.Kind != Questions.Answer)
-                link.Answer(request.Who, reason);
+                link.Answer(request.Who, reason, request.Id);
             else if (reason != null)
                 link.Tell(request.Who, reason);
         }
@@ -234,7 +241,7 @@ namespace DiplomacyCoopCompat
             if (!link.TryGet<Clan>(request.TargetId, out var clan) || clan.Kingdom != player.Clan.Kingdom)
                 return ClanGone;
             // Diplomacy only offers the right ones, so it doesn't look at the fief again.
-            if (!link.TryGet<Settlement>(request.SettlementId, out var fief) || !fief.IsFortification || fief.OwnerClan != player.Clan || fief.Town.IsOwnerUnassigned)
+            if (!link.TryGet<Settlement>(request.SettlementId, out var fief) || !fief.IsFortification || fief.OwnerClan != player.Clan || fief.Town == null || fief.Town.IsOwnerUnassigned)
                 return "You can't give this fief away.";
             var answer = new object[] { clan, null };
             if (!(bool)DiplomacyMod.Call(Fief, "CanGrantFief", answer))
@@ -262,7 +269,7 @@ namespace DiplomacyCoopCompat
         {
             if (!link.TryGet<Kingdom>(request.TargetId, out var kingdom))
                 return KingdomGone;
-            if (!link.TryGet<Settlement>(request.SettlementId, out var fief) || !fief.IsFortification || fief.Town.IsOwnerUnassigned)
+            if (!link.TryGet<Settlement>(request.SettlementId, out var fief) || !fief.IsFortification || fief.Town == null || fief.Town.IsOwnerUnassigned)
                 return "You can't return this fief.";
             var answer = new object[] { fief, kingdom, null };
             if (!(bool)DiplomacyMod.Call(Return, "CanReturnFief", answer))
@@ -312,22 +319,46 @@ namespace DiplomacyCoopCompat
                 InformationManager.DisplayMessage(new InformationMessage(NotSent));
                 return false;
             }
-            (Waiting, _done) = (true, done);
-            link.Ask(new Request { Kind = kind, TargetId = id, SettlementId = settlement, Amount = amount, Name = name });
+            (Waiting, _done, _waitingId, _waitUntil) = (true, done, ++_nextId, DateTime.UtcNow.AddSeconds(SecondsToAnswer));
+            try
+            {
+                link.Ask(new Request { Kind = kind, TargetId = id, SettlementId = settlement, Amount = amount, Name = name, Id = _waitingId });
+            }
+            catch (Exception e)
+            {
+                Reset();
+                ModLog.Write("WARNING: the server could not be asked for " + kind + ": " + e);
+                InformationManager.DisplayMessage(new InformationMessage(NotSent));
+                return false;
+            }
             return true;
         }
 
-        internal static void Answered(string reason)
+        internal static void Answered(string reason, int id = 0)
         {
+            // An answer to an earlier click, or after the wait ran out, is not this click's.
+            if (!Waiting || (id != 0 && id != _waitingId))
+                return;
             Waiting = false;
+            _waitingId = 0;
             if ((reason ?? _done) != null)
                 InformationManager.DisplayMessage(new InformationMessage(reason ?? _done));
             if (reason == null)
                 RefreshKingdomPage();
         }
 
+        // On a player's PC. A click the server never answered stops looking busy after a while.
+        internal static void Expire(DateTime now)
+        {
+            if (!Waiting || now < _waitUntil)
+                return;
+            Waiting = false;
+            _waitingId = 0;
+            InformationManager.DisplayMessage(new InformationMessage(NoAnswerInTime));
+        }
+
         // A new or restored connection: an answer that is still open never comes.
-        internal static void Reset() => Waiting = false;
+        internal static void Reset() => (Waiting, _waitingId) = (false, 0);
 
         // By name: this DLL has no reference to the game's UI, which a server lacks.
         private static void RefreshKingdomPage() => ModLog.Guard("the kingdom page could not be refreshed", () =>

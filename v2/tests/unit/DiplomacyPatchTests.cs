@@ -243,6 +243,7 @@ public sealed class DiplomacyPatchTests : IDisposable
         Assert.True(Saved(Settings.Instance));
         StartGame();
         Assert.False(Saved(Settings.Instance));
+        // The settings save asks for state.
         Assert.Equal((1, 1), (_link.Asked, InformationManager.Shown.Count));
         Assert.True(Saved("another mod's settings"));
         PcSession.End();
@@ -890,6 +891,78 @@ public sealed class DiplomacyPatchTests : IDisposable
         Assert.Same(captor.Clan, town.OwnerClan);
         Assert.Equal(["PlayerCharacterTraitEventExperience.Apply"], Ran.Names);
         Assert.Equal(TooLate, Do("KeepFief", "town", captor));
+    }
+
+    [Fact]
+    public void A_castle_can_be_given_and_a_fief_with_no_town_component_is_refused_without_a_crash()
+    {
+        CoopSession.OnServer = true;
+        var (own, _, ruler) = Ruler();
+        var vassal = new Clan { Kingdom = own };
+        var castle = new Settlement { OwnerClan = own.RulingClan, IsFortification = true, IsTown = false };
+        var bare = new Settlement { OwnerClan = own.RulingClan, IsFortification = true, IsTown = false, Town = null! };
+        (_link.Things["vassal"], _link.Things["castle"], _link.Things["bare"]) = (vassal, castle, bare);
+        Assert.Equal("You can't give this fief away.", Do("GrantFief", "vassal", ruler, "bare"));
+        Assert.Null(Do("GrantFief", "vassal", ruler, "castle"));
+        Assert.Same(vassal, castle.OwnerClan);
+    }
+
+    [Fact]
+    public void A_broken_PC_ignores_the_servers_state()
+    {
+        PcSession.Broken = true;
+        StartSession();
+        Assert.StartsWith("Diplomacy Coop Compat doesn't fit", PcSession.Notice);
+        var full = Server(new Settings { DeclareWarInfluenceCost = 7 }, SharedState.Full);
+        Assert.False(SharedState.Receive(full, _link));
+        Assert.NotNull(Features.On);
+        Assert.Empty(Features.On);
+        Assert.Equal(new Settings().DeclareWarInfluenceCost, Settings.Instance.DeclareWarInfluenceCost);
+    }
+
+    [Fact]
+    public void An_answer_for_another_click_is_ignored_and_a_lost_answer_times_out()
+    {
+        StartSession();
+        Assert.True(Requests.Ask(Requests.MakePeace, KingdomTruceItemVMMixin.Other, done: "done"));
+        var id = _link.RequestIds[^1];
+        Assert.NotEqual(0, id);
+        // A stale id or an answer after the time out changes nothing.
+        Requests.Answered("late", id + 100);
+        Assert.True(Requests.Waiting);
+        Requests.Expire(System.DateTime.UtcNow.AddSeconds(31));
+        Assert.False(Requests.Waiting);
+        Assert.Equal([Requests.NoAnswerInTime], InformationManager.Shown);
+        // A late real answer after the timeout is ignored too.
+        Requests.Answered("late", id);
+        Assert.Equal([Requests.NoAnswerInTime], InformationManager.Shown);
+        Assert.True(Requests.Ask(Requests.MakePeace, KingdomTruceItemVMMixin.Other, done: "done"));
+        var next = _link.RequestIds[^1];
+        Assert.NotEqual(id, next);
+        Requests.Answered(null, next);
+        Assert.False(Requests.Waiting);
+    }
+
+    [Fact]
+    public void A_big_integer_setting_is_read_whole()
+    {
+        var file = "{\"DeclareWarInfluenceCost\": 123456789}";
+        SettingsValues.ReadFile(Settings.Instance, file);
+        Assert.Equal(123456789, Settings.Instance.DeclareWarInfluenceCost);
+    }
+
+    [Fact]
+    public void A_players_vassal_in_a_battle_holds_the_civil_war_too()
+    {
+        var (own, lead, member) = Rebels();
+        var faction = Found(new AbdicationFaction(lead), member);
+        // Neither the clan nor its leader is a player: a player hero in the clan is in a battle.
+        var vassalPlayer = new Hero { Clan = member, PartyBelongedTo = new MobileParty { MapEvent = "battle" } };
+        member.Heroes.Add(vassalPlayer);
+        _link.Players.Add(vassalPlayer);
+        Assert.True(Factions.PlayerInBattle(faction, _link));
+        vassalPlayer.PartyBelongedTo = null;
+        Assert.False(Factions.PlayerInBattle(faction, _link));
     }
 
     [Fact]
@@ -1973,8 +2046,15 @@ public sealed class DiplomacyPatchTests : IDisposable
         string? Answer(string id, int amount, object who) => Requests.Do(new Request { Kind = Questions.Answer, TargetId = id, Amount = amount, Who = who }, _link, sender);
         string Arrival(int hour)
         {
+            var sentAt = CampaignTime.Now;
             Assert.Null(Do("SendMessenger", "lord", sender));
-            return Assert.Single(After(hour)).Question.Id;
+            var id = Assert.Single(After(hour)).Question.Id;
+            // Back to when it was sent: a messenger that is still on the road cannot be answered.
+            CampaignTime.Now = sentAt;
+            Assert.Equal("This messenger is no longer there.", Answer(id, 1, "connection"));
+            Assert.False(ConversationPartyHold.Held.ContainsKey("connection"));
+            CampaignTime.Now = CampaignTime.Milliseconds(hour * 3600000L);
+            return id;
         }
 
         var first = Arrival(11);
@@ -2266,6 +2346,7 @@ public sealed class DiplomacyPatchTests : IDisposable
         internal bool PlayersOnly;
         internal int Asked;
         internal readonly List<string> Requested = [];
+        internal readonly List<int> RequestIds = [];
         internal readonly HashSet<Hero> Offline = [];
         internal readonly List<(Hero To, Question Question)> Sent = [];
         // The players by their connection, and what the server did, in order.
@@ -2296,7 +2377,7 @@ public sealed class DiplomacyPatchTests : IDisposable
         bool ICoopLink.IsPlayer(object heroOrClan) => PlayersOnly || Players.Contains(heroOrClan);
         void ICoopLink.SendToAll(Push push) => Did("SendToAll", "changes " + string.Join(",", push.Parts.Keys));
         IDisposable ICoopLink.ActAs(object connection, out Hero player) => Connections.TryGetValue(connection, out player!) ? new Acting(this) : null!;
-        void ICoopLink.Answer(object connection, string reason) => Happened.Add($"answer {connection}: {reason ?? "done"}");
+        void ICoopLink.Answer(object connection, string reason, int id) => Happened.Add($"answer {connection}: {reason ?? "done"}");
         void ICoopLink.Tell(object connection, string text) => Happened.Add($"tell {connection}: {text}");
         void ICoopLink.AskForState() => Asked++;
         bool ICoopLink.Send(Hero player, Question question)
@@ -2306,8 +2387,11 @@ public sealed class DiplomacyPatchTests : IDisposable
                 Sent.Add((player, question));
             return !Offline.Contains(player);
         }
-        void ICoopLink.Ask(Request request) =>
+        void ICoopLink.Ask(Request request)
+        {
+            RequestIds.Add(request.Id);
             Requested.Add(request.Kind + " " + request.TargetId + (request.SettlementId == null ? "" : " " + request.SettlementId) + (request.Amount == 0 ? "" : " " + request.Amount) + (request.Name == null ? "" : " '" + request.Name + "'"));
+        }
     }
 
     internal static Type Find(string name) => typeof(Settings).Assembly.GetType(name)!;

@@ -1,11 +1,11 @@
-Diplomacy Coop Compat v2.0.0 (by Coodsz)
+Diplomacy Coop Compat v2.0.1 (by Coodsz; fork fixes in HANDOVER.md §9)
 
 Makes the Diplomacy mod work in Bannerlord Coop. The server runs Diplomacy and
 decides everything, and every player's game shows the same result. Single
 player is untouched. It works only with the dedicated server, so take Diplomacy
 out for a co-op game hosted from the game's own menu.
 
-Needs Coop 0.1.10 or newer on the server and on every PC. On Coop 0.1.9
+Needs a Coop nightly with Coop.Api (newer than 0.1.9) on the server and on every PC. On Coop 0.1.9
 Diplomacy is off for the whole co-op game, and a message on the map says so.
 
 What works
@@ -72,5 +72,5 @@ If the server refuses to start
   file has a mistake in it, or Diplomacy got an update this version doesn't
   know yet.
 
-Made for Bannerlord 1.5.7 and Coop 0.1.10 or newer. Type coop.addons.list in
+Made for Bannerlord 1.5.7 and a Coop nightly with Coop.Api. Type coop.addons.list in
 the console to see if Diplomacy.CoopCompat.CoopAddon.dll loaded.

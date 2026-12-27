@@ -41,6 +41,13 @@ namespace DiplomacyCoopCompat
                 link.SendToAll(push);
         }
 
+        // A new campaign in this process: nothing sent before counts.
+        internal static void Forget()
+        {
+            _sent.Clear();
+            _quietChecks = 0;
+        }
+
         // Since the last call. Null when no player's PC needs anything. The first one after a start has all of it.
         internal static Push Changes(ICoopLink link)
         {
@@ -62,7 +69,8 @@ namespace DiplomacyCoopCompat
         internal static bool Receive(Push push, ICoopLink link)
         {
             // Changes that arrive while this PC still loads are in the full one it gets right after.
-            if (!PcSession.Active || (!push.Full && Features.On == null))
+            // A broken PC stays off whatever the server sends.
+            if (PcSession.Broken || !PcSession.Active || (!push.Full && Features.On == null))
                 return false;
             var needsAll = !Use(push, link);
             if (push.Parts.ContainsKey(nameof(Factions)))
@@ -76,12 +84,14 @@ namespace DiplomacyCoopCompat
         {
             try
             {
+                // A click already in the air is not lost because the full one arrives after it.
+                var firstState = Features.On == null;
                 foreach (var part in Parts)
                     if (push.Parts.TryGetValue(part.Name, out var text))
                         part.Write(text, link, Features.On != null);
                 Wars.Write(push, link);
                 Features.On = push.On.Split(',');
-                if (push.Full)
+                if (push.Full && firstState)
                     Requests.Reset();
                 if (push.Full && push.Parts.Count == 0)
                 {

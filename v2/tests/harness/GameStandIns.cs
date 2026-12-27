@@ -161,6 +161,7 @@ namespace TaleWorlds.CampaignSystem
         public static Clan PlayerClan;
         public string Name;
         public Hero Leader = new Hero();
+        public List<Hero> Heroes = new List<Hero>();
         public Kingdom Kingdom;
         public float Influence;
         public bool IsUnderMercenaryService;
@@ -338,6 +339,8 @@ namespace TaleWorlds.CampaignSystem.Settlements
         public Party.PartyBase Party = new Party.PartyBase();
         public Party.MobileParty LastAttackerParty;
         public bool IsFortification = true;
+        // Like the game: a castle has IsFortification true and IsTown false, and still a Town component.
+        public bool IsTown = true;
         public Clan OwnerClan;
         public Town Town = new Town();
     }

@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using Coop.Api;
 using Coop.Api.Messaging;
 using TaleWorlds.CampaignSystem;
@@ -18,7 +20,20 @@ namespace DiplomacyCoopCompat
             (_network, _objects, _players) = (network, objects, players);
             CoopLink.Current = this;
             OnServer<PlayerJoined>(message => SendState(message.Who));
-            OnServer<NetworkAskDiplomacyState>(message => SendState(message.Who));
+            OnServer<NetworkAskDiplomacyState>(message =>
+            {
+                // Any connection may ask, so it may not ask more than once a second.
+                if (message.Who == null)
+                    return;
+                var now = DateTime.UtcNow;
+                if (_lastStateAsk.TryGetValue(message.Who, out var last) && (now - last).TotalSeconds < 1)
+                    return;
+                if (_lastStateAsk.Count > 32)
+                    foreach (var stale in _lastStateAsk.Where(p => (now - p.Value).TotalSeconds > 60).Select(p => p.Key).ToList())
+                        _lastStateAsk.Remove(stale);
+                _lastStateAsk[message.Who] = now;
+                SendState(message.Who);
+            });
             OnClient<NetworkDiplomacyState>(message =>
             {
                 if (SharedState.Receive(message.What.Read(), this))
@@ -32,17 +47,25 @@ namespace DiplomacyCoopCompat
                 Requests.Handle(request, this);
             });
             OnClient<NetworkDiplomacyQuestion>(message => Questions.Received(message.What.Read()));
-            OnClient<NetworkDiplomacyAnswer>(message => Requests.Answered(message.What.Reason));
+            OnClient<NetworkDiplomacyAnswer>(message => Requests.Answered(message.What.Reason, message.What.Id));
         }
+
+        private readonly Dictionary<object, DateTime> _lastStateAsk = new Dictionary<object, DateTime>();
 
         protected override void OnDispose()
         {
+            _lastStateAsk.Clear();
             if (CoopLink.Current == this)
                 CoopLink.Current = null;
         }
 
-        private void SendState(object player) =>
+        private void SendState(object player) => ModLog.Guard("the players did not get Diplomacy's state", () =>
+        {
+            // Before Diplomacy's campaign managers exist there is nothing to send.
+            if (ServerLoader.Started && (DiplomacyMod.Settings == null || Campaign.Current == null))
+                return;
             _network.SendTo(player, new NetworkDiplomacyState(ServerLoader.Started ? SharedState.Full(this) : SharedState.Off()));
+        });
 
         bool ICoopLink.TryGetId(object thing, out string id) => _objects.TryGetId(thing, out id);
 
@@ -70,7 +93,7 @@ namespace DiplomacyCoopCompat
             return scope;
         }
 
-        void ICoopLink.Answer(object connection, string reason) => _network.SendTo(connection, new NetworkDiplomacyAnswer(reason));
+        void ICoopLink.Answer(object connection, string reason, int id) => _network.SendTo(connection, new NetworkDiplomacyAnswer(reason, id));
 
         void ICoopLink.Tell(object connection, string text)
         {

@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Runtime.Serialization;
 using TaleWorlds.CampaignSystem;
 using TaleWorlds.CampaignSystem.Party;
@@ -138,7 +139,11 @@ namespace DiplomacyCoopCompat
             if (sponsor == null)
                 return null;
             // Its constructor would make up a name and look at where the clan is now.
+#if NET8_0_OR_GREATER
+            var faction = RuntimeHelpers.GetUninitializedObject(Class(int.Parse(demand, CultureInfo.InvariantCulture)));
+#else
             var faction = FormatterServices.GetUninitializedObject(Class(int.Parse(demand, CultureInfo.InvariantCulture)));
+#endif
             void Set(string property, object value) => DiplomacyMod.Find(Faction).GetProperty(property, DiplomacyMod.Any).SetValue(faction, value);
             Set("ParentKingdom", kingdom);
             Set("SponsorClan", sponsor);

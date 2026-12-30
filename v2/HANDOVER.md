@@ -78,6 +78,8 @@ Set two variables, then run `v2\Build.cmd`. The zip lands in `v2\artifacts`.
 - `GameFolder` is a Bannerlord 1.5.7 folder.
 - `CoopBin` is the `bin\Win64_Shipping_Client` folder of a Coop with `Coop.Api.dll`.
 
+GitHub Actions runs the same checks on pushes and PRs (`.github/workflows/build.yml`): the unit tests, the module build against the Bannerlord 1.5.7 reference assemblies from NuGet and Harmony 2.4.2, and the addon. The addon build needs repository secrets with base64 of two files from a Coop nightly's `bin\Win64_Shipping_Client` folder: `COOP_API_B64` (`Coop.Api.dll`) and `COOP_API_ANALYZERS_B64_1` plus `COOP_API_ANALYZERS_B64_2` (`Coop.Api.Analyzers.dll`, split in half because a GitHub secret is capped at 48 KB). Without them (e.g. a fork PR) the addon step is skipped. With them, the workflow uploads the DLLs and a packed `Diplomacy.CoopCompat-v<version>.zip` as workflow artifacts. `v2/tests/Test-LoadTypes.ps1` and `Test-CompatLogic.ps1` still need a Windows machine with the game.
+
 | Check | What it needs |
 |---|---|
 | `dotnet test v2\tests\unit` | Nothing from the game |

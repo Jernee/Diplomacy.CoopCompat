@@ -1,0 +1,122 @@
+name: Build and test
+
+on:
+  push:
+    branches: [V2, 'v2/**']
+  pull_request:
+    branches: [V2]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+  DOTNET_NOLOGO: '1'
+  BANNERLORD_REFS_VERSION: 1.5.7.125802
+  HARMONY_VERSION: 2.4.2
+  PROTOBUF_CORE_VERSION: 3.2.56
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Download reference assemblies and packages
+        run: |
+          set -euo pipefail
+          mkdir -p refs coopbin
+          get() { curl -fsSL -o "$1.nupkg" "https://api.nuget.org/v3-flatcontainer/$1/$2/$1.$2.nupkg"; }
+          get bannerlord.referenceassemblies.core "$BANNERLORD_REFS_VERSION"
+          get lib.harmony "$HARMONY_VERSION"
+          get protobuf-net.core "$PROTOBUF_CORE_VERSION"
+          unzip -q -j bannerlord.referenceassemblies.core.nupkg 'ref/net472/*' -d refs
+          unzip -q -p lib.harmony.nupkg 'lib/net472/0Harmony.dll' > coopbin/0Harmony.dll
+          unzip -q -p protobuf-net.core.nupkg 'lib/netstandard2.0/protobuf-net.Core.dll' > coopbin/protobuf-net.Core.dll
+          test -s refs/TaleWorlds.Core.dll
+          test -s coopbin/0Harmony.dll
+          test -s coopbin/protobuf-net.Core.dll
+
+      - name: Unit tests
+        run: dotnet test v2/tests/unit/DiplomacyCoopCompat.Tests.csproj -c Release
+
+      - name: Build module
+        run: dotnet build v2/DiplomacyCoopCompat.csproj -c Release -p:GameBin="$PWD/refs" -p:CoopBin="$PWD/coopbin"
+
+      # The nightly Coop API contract is not on NuGet. Repository secrets carry its DLLs as base64:
+      # COOP_API_B64 = Coop.Api.dll, COOP_API_ANALYZERS_B64_1 + _2 = Coop.Api.Analyzers.dll split in half
+      # (a GitHub secret holds at most 48 KB), both from a Coop nightly's bin\Win64_Shipping_Client.
+      # Fork PRs have no secrets, so they skip the addon.
+      - name: Check for Coop API secrets
+        id: coop
+        env:
+          COOP_API_B64: ${{ secrets.COOP_API_B64 }}
+        run: |
+          if [ -n "$COOP_API_B64" ]; then
+            echo "have=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "have=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Coop API secrets are not set (fork PR or first setup): the addon build is skipped."
+          fi
+
+      - name: Build addon
+        if: steps.coop.outputs.have == 'true'
+        env:
+          COOP_API_B64: ${{ secrets.COOP_API_B64 }}
+          COOP_API_ANALYZERS_B64_1: ${{ secrets.COOP_API_ANALYZERS_B64_1 }}
+          COOP_API_ANALYZERS_B64_2: ${{ secrets.COOP_API_ANALYZERS_B64_2 }}
+        run: |
+          set -euo pipefail
+          echo "$COOP_API_B64" | base64 -d > coopbin/Coop.Api.dll
+          printf '%s%s' "$COOP_API_ANALYZERS_B64_1" "$COOP_API_ANALYZERS_B64_2" | base64 -d > coopbin/Coop.Api.Analyzers.dll
+          test -s coopbin/Coop.Api.dll
+          test -s coopbin/Coop.Api.Analyzers.dll
+          dotnet build v2/Addon/DiplomacyCoopAddon.csproj -c Release -p:GameBin="$PWD/refs" -p:CoopBin="$PWD/coopbin"
+
+      - name: Package module
+        id: package
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's:.*<Version value="v\(.*\)"/>.*:\1:p' v2/SubModule.xml | head -1)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          mod="dist/Diplomacy.CoopCompat"
+          mkdir -p "$mod/bin/Win64_Shipping_Client" "$mod/bin/Win64_Shipping_Server"
+          cp v2/SubModule.xml v2/README.txt v2/LICENSE.txt "$mod/"
+          for bin in Win64_Shipping_Client Win64_Shipping_Server; do
+            cp v2/bin/Release/Diplomacy.CoopCompat.dll "$mod/bin/$bin/"
+          done
+          if [ "${{ steps.coop.outputs.have }}" = "true" ]; then
+            for bin in Win64_Shipping_Client Win64_Shipping_Server; do
+              cp v2/Addon/bin/Release/Diplomacy.CoopCompat.CoopAddon.dll "$mod/bin/$bin/"
+            done
+            (cd dist && zip -qr "Diplomacy.CoopCompat-v$version.zip" Diplomacy.CoopCompat)
+          fi
+          ls -l dist
+
+      - name: Upload module DLL
+        uses: actions/upload-artifact@v7
+        with:
+          name: Diplomacy.CoopCompat-${{ steps.package.outputs.version }}
+          path: v2/bin/Release/Diplomacy.CoopCompat.dll
+          if-no-files-found: error
+
+      - name: Upload addon DLL
+        if: steps.coop.outputs.have == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: Diplomacy.CoopCompat-${{ steps.package.outputs.version }}-addon
+          path: v2/Addon/bin/Release/Diplomacy.CoopCompat.CoopAddon.dll
+          if-no-files-found: error
+
+      - name: Upload module zip
+        if: steps.coop.outputs.have == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: Diplomacy.CoopCompat-${{ steps.package.outputs.version }}-zip
+          path: dist/Diplomacy.CoopCompat-v${{ steps.package.outputs.version }}.zip
+          if-no-files-found: error

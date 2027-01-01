@@ -74,7 +74,7 @@ namespace DiplomacyCoopCompat
             if (PcSession.Broken || !PcSession.Active || (!push.Full && Features.On == null))
                 return false;
             var needsAll = !Use(push, link);
-            if (push.Parts.ContainsKey(nameof(Factions)))
+            if (push.Parts.ContainsKey(nameof(Factions)) || push.Parts.ContainsKey(nameof(Recruitment)))
                 Factions.RefreshWindow();
             // One that got all of it and still differs would only get the same again.
             return needsAll && !push.Full;

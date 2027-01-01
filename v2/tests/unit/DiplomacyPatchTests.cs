@@ -2078,6 +2078,10 @@ public sealed class DiplomacyPatchTests : IDisposable
         Assert.Equal(75, lead.Influence);
         Assert.Contains("already making your case", Begin());
         Assert.Equal(75, lead.Influence);
+        // Another player can't finish or end this leader's attempt.
+        Assert.Equal("Only the clan that leads this faction can do this.", Do("RecruitComplete", "lead", member.Leader, amount: 1, other: "member"));
+        Assert.Equal("Only the clan that leads this faction can do this.", Do("RecruitCancel", "lead", member.Leader, amount: 1, other: "member"));
+        Assert.True(manager.HasPendingAttempt(member));
         Assert.Null(Complete());
         Assert.Contains(member, faction.Clans);
         var persuaded = Assert.Single(manager._records);

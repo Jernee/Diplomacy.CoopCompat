@@ -322,6 +322,7 @@ namespace DiplomacyCoopCompat
             if (!CoopSession.OnPlayerPc)
                 return true;
             __result = false;
+            reason = TextObject.GetEmpty();
             if (clan == null || faction == null || !ServerAnswered(ref reason))
                 return false;
             var rule = new object[] { clan, faction, null, true };
@@ -352,6 +353,7 @@ namespace DiplomacyCoopCompat
             if (!CoopSession.OnPlayerPc)
                 return true;
             __result = null;
+            reason = TextObject.GetEmpty();
             if (clan == null || faction == null || !ServerAnswered(ref reason))
                 return false;
             var rule = new object[] { clan, faction, null };
@@ -376,6 +378,7 @@ namespace DiplomacyCoopCompat
             if (!CoopSession.OnPlayerPc)
                 return true;
             __result = false;
+            reason = TextObject.GetEmpty();
             if (record == null)
                 return false;
             var clan = (Clan)DiplomacyMod.Get(record, "Clan");

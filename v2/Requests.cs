@@ -16,7 +16,8 @@ namespace DiplomacyCoopCompat
     {
         // Target is a kingdom, a clan, or the fief to keep.
         // For a rebel faction Target is the clan that leads it, Amount is what it demands, and Name is its name.
-        internal string Kind, TargetId, SettlementId, Name;
+        // For recruiting a clan into a faction, OtherId is that clan.
+        internal string Kind, TargetId, SettlementId, Name, OtherId;
         internal int Amount;
         // The connection it came from, set on the server.
         internal object Who;
@@ -72,7 +73,7 @@ namespace DiplomacyCoopCompat
         internal static bool Waiting { get; private set; }
 
         private static string _done;
-        private static int _nextId, _waitingId;
+        private static int _nextId, _waitingId, _unanswered;
         private static DateTime _waitUntil;
 
         private const int SecondsToAnswer = 30;
@@ -84,9 +85,9 @@ namespace DiplomacyCoopCompat
         // The features the server runs, as it tells the players.
         internal static string On => string.Join(",", Buttons.Keys.Where(Runs));
 
-        private static bool Knows(string kind) => kind != null && Buttons.ContainsKey(kind);
+        private static bool Knows(string kind) => kind != null && (Buttons.ContainsKey(kind) || Recruitment.Handles(kind));
 
-        private static bool Runs(string kind) => Knows(kind) && LoaderRules.Missing(Buttons[kind].Needed, DiplomacyMod.Find).Count == 0;
+        private static bool Runs(string kind) => Buttons.ContainsKey(kind) && LoaderRules.Missing(Buttons[kind].Needed, DiplomacyMod.Find).Count == 0;
 
         // On the server, with whatever a player's PC sent. A click always gets one answer, or that player's buttons would stay busy. An answer
         // to the server's own question only gets a word when it didn't count: a click on a button may still wait for its own.
@@ -139,6 +140,8 @@ namespace DiplomacyCoopCompat
         {
             if (request.Kind == Questions.Answer)
                 return Messengers.Owns(request.TargetId) ? Messengers.Answered(request, link, player) : Questions.Answered(request, player);
+            if (Recruitment.Handles(request.Kind))
+                return Recruitment.Do(request, link, player);
             return Runs(request.Kind) ? Buttons[request.Kind].Do(request, link, player) : Features.ServerOff;
         }
 
@@ -303,8 +306,8 @@ namespace DiplomacyCoopCompat
         }
 
         // On the player's PC. A second click waits for the answer to the first. done is what the player reads when it worked,
-        // for what the game itself says nothing about. False when the server was not asked.
-        internal static bool Ask(string kind, object target, Settlement fief = null, int amount = 0, string done = null, string name = null)
+        // for what the game itself says nothing about. False when the server was not asked. other is a second thing the ask is about, such as a clan.
+        internal static bool Ask(string kind, object target, Settlement fief = null, int amount = 0, string done = null, string name = null, object other = null)
         {
             if (Waiting)
             {
@@ -312,8 +315,9 @@ namespace DiplomacyCoopCompat
                 return false;
             }
             var link = CoopLink.Current;
-            string id = null, settlement = null;
-            if (link == null || !link.TryGetId(target, out id) || (fief != null && !link.TryGetId(fief, out settlement)))
+            string id = null, settlement = null, otherId = null;
+            if (link == null || !link.TryGetId(target, out id) || (fief != null && !link.TryGetId(fief, out settlement))
+                || (other != null && !link.TryGetId(other, out otherId)))
             {
                 ModLog.Write("WARNING: the server was not asked for " + kind + ": " + (link == null ? "there is no Coop session." : "Coop has no id for what it is about."));
                 InformationManager.DisplayMessage(new InformationMessage(NotSent));
@@ -322,7 +326,7 @@ namespace DiplomacyCoopCompat
             (Waiting, _done, _waitingId, _waitUntil) = (true, done, ++_nextId, DateTime.UtcNow.AddSeconds(SecondsToAnswer));
             try
             {
-                link.Ask(new Request { Kind = kind, TargetId = id, SettlementId = settlement, Amount = amount, Name = name, Id = _waitingId });
+                link.Ask(new Request { Kind = kind, TargetId = id, SettlementId = settlement, Amount = amount, Name = name, OtherId = otherId, Id = _waitingId });
             }
             catch (Exception e)
             {
@@ -333,6 +337,9 @@ namespace DiplomacyCoopCompat
             }
             return true;
         }
+
+        // An ask whose answer says nothing. Its number is none a click gets, so a late answer is not taken for a button's.
+        internal static int Unanswered => --_unanswered;
 
         internal static void Answered(string reason, int id = 0)
         {
@@ -345,6 +352,9 @@ namespace DiplomacyCoopCompat
                 InformationManager.DisplayMessage(new InformationMessage(reason ?? _done));
             if (reason == null)
                 RefreshKingdomPage();
+            // A refused ask may have followed what this PC showed before the server answered; read the server's list again.
+            else if (PcSession.Active)
+                ModLog.Guard("the server could not be asked for its state again", () => CoopLink.Current?.AskForState());
         }
 
         // On a player's PC. A click the server never answered stops looking busy after a while.

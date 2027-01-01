@@ -43,7 +43,7 @@ namespace DiplomacyCoopCompat
             (Behaviors + "ExpansionismBehavior.RegisterEvents", Side.Pc, Prefix, nameof(NotOnPc)),
             (Behaviors + "CooldownBehavior.RegisterEvents", Side.Pc, Prefix, nameof(NotOnPc)),
             (Behaviors + "FiefProvenanceBehavior.RegisterEvents", Side.Pc, Prefix, nameof(NotOnPc)),
-            (Behaviors + "FactionRecruitmentBehavior.RegisterEvents", Side.Pc, Prefix, nameof(NotOnPc)),
+            // Faction recruitment's dialogue registers on the PC: the talk runs there, and its changes go to the server.
             (Behaviors + "MaintainInfluenceBehavior.RegisterEvents", Side.Pc, Prefix, nameof(NotOnPc)),
             (Behaviors + "WarExhaustionBehavior.RegisterEvents", Side.Pc, Prefix, nameof(NotOnPc)),
             // A battle's end calls these before the game's own listeners, and an error in one would stop those.
@@ -88,6 +88,16 @@ namespace DiplomacyCoopCompat
             (Windows + "RebelFactionItemVM.OnJoin", Side.Pc, Prefix, nameof(AskToJoinFaction)),
             (Windows + "RebelFactionItemVM.OnLeave", Side.Pc, Prefix, nameof(AskToLeaveFaction)),
             (Windows + "RebelFactionItemVM.OnRename", Side.Pc, Prefix, nameof(AskToRenameFaction)),
+            // Player recruitment. Diplomacy's talk with a lord runs on the PC; the server charges the influence, keeps the records
+            // and joins the clan.
+            ("Diplomacy.CivilWar.FactionRecruitmentManager.Cleanup", Side.Pc, Prefix, nameof(RecruitmentCleanupOnPc)),
+            // Diplomacy's own check asks for the recruiting player's own Clan.PlayerClan; the server and other players' PCs are not that.
+            ("Diplomacy.CivilWar.FactionRecruitmentManager.IsPledgeValid", Side.Both, Prefix, nameof(RecruitmentPledgeValid)),
+            ("Diplomacy.CivilWar.Actions.RecruitFactionSupportAction.TryAskForSupport", Side.Pc, Prefix, nameof(RecruitmentAsk)),
+            ("Diplomacy.CivilWar.Actions.RecruitFactionSupportAction.TryBeginPersuasion", Side.Pc, Prefix, nameof(RecruitmentBegin)),
+            ("Diplomacy.CivilWar.Actions.RecruitFactionSupportAction.TryCompletePersuasion", Side.Pc, Prefix, nameof(RecruitmentComplete)),
+            (Behaviors + "FactionRecruitmentBehavior.AskForSupport", Side.Pc, Prefix, nameof(RecruitmentTalking)),
+            (Behaviors + "FactionRecruitmentBehavior.EndConversation", Side.Pc, Prefix, nameof(RecruitmentTalkEnded)),
 
             // No faction or civil war for a player's clan and no pact with a player's kingdom without that player, and a clan sells a fief
             // to pay for its lost influence. Diplomacy asks the game who is a player, and for Coop a captured player is none: their party
@@ -159,6 +169,14 @@ namespace DiplomacyCoopCompat
                     ModLog.Write(target + " could not be patched: " + (e.InnerException ?? e).Message);
                 }
             }
+            // Its two GetDemandScore overloads can't go in the table above: only the one with a faction is patched.
+            if (!server)
+                Try("Diplomacy.CivilWar.Scoring.RebelFactionScoringModel.GetDemandScore", () =>
+                {
+                    var method = DiplomacyMod.Find("Diplomacy.CivilWar.Scoring.RebelFactionScoringModel").GetMethods(DiplomacyMod.Any)
+                        .Single(other => other.Name == "GetDemandScore" && other.GetParameters().Length == 2);
+                    harmony.Patch(method, new HarmonyMethod(typeof(Patches), nameof(RecruitmentDemandScore)));
+                });
             // The game's own talk with a lord takes for granted that they met on the map, or are near enough to join an army.
             if (!server)
             {
@@ -499,6 +517,26 @@ namespace DiplomacyCoopCompat
             if (CoopSession.OnPlayerPc)
                 Factions.Showing(__instance);
         }
+
+        private static bool RecruitmentCleanupOnPc() => Recruitment.NoCleanupOnPc();
+
+        private static bool RecruitmentAsk(Clan clan, object faction, ref TextObject reason, ref bool __result) =>
+            Recruitment.AskThroughServer(clan, faction, ref reason, ref __result);
+
+        private static bool RecruitmentBegin(Clan clan, object faction, ref TextObject reason, ref object __result) =>
+            Recruitment.BeginThroughServer(clan, faction, ref reason, ref __result);
+
+        private static bool RecruitmentComplete(object record, bool persuaded, ref TextObject reason, ref bool __result) =>
+            Recruitment.CompleteThroughServer(record, persuaded, ref reason, ref __result);
+
+        private static bool RecruitmentTalkEnded(object __instance) => Recruitment.EndedThroughServer(__instance);
+
+        private static bool RecruitmentTalking(object __instance) => Recruitment.Talking(__instance);
+
+        private static bool RecruitmentPledgeValid(object record, ref bool __result) => Recruitment.PledgeValidOn(record, ref __result);
+
+        private static bool RecruitmentDemandScore(Clan clan, object rebelFaction, ref ExplainedNumber __result) =>
+            Recruitment.DemandScore(clan, rebelFaction, ref __result);
 
         private static bool AskToCreateFaction(object rebelFaction)
         {

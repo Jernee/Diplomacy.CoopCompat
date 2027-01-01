@@ -14,7 +14,7 @@ namespace DiplomacyCoopCompat
 
         // Parts of Diplomacy that have no co-op part. They stay off in every session, whatever the host's file
         // says, or they would ask the server's own hero, or change only one PC.
-        internal static readonly string[] Unbuilt = { "EnablePlayerFactionRecruitment", "PlayerDiplomacyControl" };
+        internal static readonly string[] Unbuilt = { "PlayerDiplomacyControl" };
 
         // Each player's own: how much Diplomacy shows, nothing the server works with.
         private static readonly string[] Personal = { "EnableWarExhaustionCampaignMapWidget", "EnableWarExhaustionDebugMessages", "MaxShownBreakdownEntries" };

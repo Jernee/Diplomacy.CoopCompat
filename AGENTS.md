@@ -14,7 +14,7 @@ Diplomacy Coop Compat makes the Diplomacy mod work in Bannerlord Coop. The peopl
 2. **Find the cause first.** For a bug, quote the log line and the code line that cause it. If you can't, say so and ask for the server's log and both players' logs.
 3. **Write a failing test** in `v2/tests/unit`, then make the smallest change that turns it green. Reuse what is there, such as the button table in `Requests.cs`, the state parts in `SharedState.cs` and the patch table in `Patches.cs`.
 4. **Build and run the checks** from section 5 of the handover. Done means every check ran and you pasted the last lines of its output. A check you couldn't run is listed as not run, with the reason.
-5. **Review your own diff** against the rules below, line by line. Take out everything the task didn't need.
+5. **Review your own diff** against the rules below, line by line. Take out everything the task didn't need. For the full pre-commit review (static scan, independent reviewer, auto-fix), follow [`skills/requesting-code-review/SKILL.md`](skills/requesting-code-review/SKILL.md).
 6. **Write the game test** a person has to play. Exact clicks for the server, player 1 and player 2, and what each of them should see.
 7. **Update `v2/HANDOVER.md`** when a point is done or you learned something new. Keep it short.
 

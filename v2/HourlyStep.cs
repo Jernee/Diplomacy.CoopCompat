@@ -12,8 +12,9 @@ namespace DiplomacyCoopCompat
             var link = CoopLink.Current;
             if (link != null)
             {
-                ModLog.Guard("the players did not get Diplomacy's changes", () => SharedState.SendChanges(link));
                 ModLog.Guard("Diplomacy's messengers did not move this hour", () => Messengers.Hour(link));
+                ModLog.Guard("Diplomacy's recruitment talks were not ended", () => Recruitment.Hour());
+                ModLog.Guard("the players did not get Diplomacy's changes", () => SharedState.SendChanges(link));
             }
             else if (!_warned)
             {

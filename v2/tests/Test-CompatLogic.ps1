@@ -30,9 +30,21 @@ function Assert-True([bool]$Condition, [string]$Name) {
 $bin = 'bin\Win64_Shipping_Client'
 $server = $PSVersionTable.PSEdition -eq 'Core'
 $modBin = if ($server) { 'bin\Gaming.Desktop.x64_Shipping_Client' } else { $bin }
+# The mods come from Steam Workshop when subscribed, or from the game's own Modules folder when installed there by hand.
+function First-File([string[]]$Candidates) { $Candidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1 }
 $folders = @((Join-Path $GameFolder $bin), (Join-Path $GameFolder "Modules\SandBox\$bin"), (Join-Path $GameFolder "Modules\StoryMode\$bin"),
     (Join-Path $GameFolder "Modules\Native\$bin"), $CoopBin, (Join-Path $Workshop "2881380744\$modBin"), (Join-Path $Workshop "2859232415\$modBin"),
-    (Join-Path $Workshop "2859222409\$modBin"), (Join-Path $Workshop "2859238197\$bin"))
+    (Join-Path $Workshop "2859222409\$modBin"), (Join-Path $Workshop "2859238197\$bin"),
+    (Join-Path $GameFolder "Modules\Bannerlord.Diplomacy\$modBin"), (Join-Path $GameFolder "Modules\Bannerlord.Diplomacy\bin\Win64_Shipping_Server"),
+    (Join-Path $GameFolder "Modules\Bannerlord.ButterLib\$modBin"), (Join-Path $GameFolder "Modules\Bannerlord.UIExtenderEx\$modBin"),
+    (Join-Path $GameFolder "Modules\Bannerlord.MBOptionScreen\$bin"))
+$diplomacyDll = First-File @((Join-Path $Workshop "2881380744\$modBin\Bannerlord.Diplomacy.$DiplomacyVersion.dll"),
+    (Join-Path $GameFolder "Modules\Bannerlord.Diplomacy\$modBin\Bannerlord.Diplomacy.$DiplomacyVersion.dll"),
+    (Join-Path $GameFolder "Modules\Bannerlord.Diplomacy\bin\Win64_Shipping_Server\Bannerlord.Diplomacy.$DiplomacyVersion.dll"),
+    (Join-Path $GameFolder "Modules\Bannerlord.Diplomacy\$bin\Bannerlord.Diplomacy.$DiplomacyVersion.dll"))
+$mcmDll = First-File @((Join-Path $Workshop "2859238197\$bin\MCMv5.dll"), (Join-Path $GameFolder "Modules\Bannerlord.MBOptionScreen\$bin\MCMv5.dll"))
+if (-not $diplomacyDll) { throw "Diplomacy $DiplomacyVersion not found in the Workshop or $GameFolder\Modules\Bannerlord.Diplomacy." }
+if (-not $mcmDll) { throw "MCMv5.dll not found in the Workshop or $GameFolder\Modules\Bannerlord.MBOptionScreen." }
 $known = @{}
 foreach ($folder in $folders) {
     if (-not [IO.Directory]::Exists($folder)) { Write-Host "note  no folder $folder"; continue }
@@ -53,8 +65,8 @@ try {
     $all = [Reflection.BindingFlags]'Public,NonPublic,Static,Instance'
     $compat = [Reflection.Assembly]::LoadFrom($CompatDll)
     [void][Reflection.Assembly]::LoadFrom((Join-Path $CoopBin 'GameInterface.dll'))
-    $diplomacy = [Reflection.Assembly]::LoadFrom((Join-Path $Workshop "2881380744\$modBin\Bannerlord.Diplomacy.$DiplomacyVersion.dll"))
-    $mcm = [Reflection.Assembly]::LoadFrom((Join-Path $Workshop "2859238197\$bin\MCMv5.dll"))
+    $diplomacy = [Reflection.Assembly]::LoadFrom($diplomacyDll)
+    $mcm = [Reflection.Assembly]::LoadFrom($mcmDll)
 
     $session = $compat.GetType('DiplomacyCoopCompat.CoopSession', $true)
     Assert-True (-not $session.GetProperty('OnPlayerPc', $all).GetValue($null, $null)) 'no session runs outside a game'
@@ -98,7 +110,13 @@ try {
             @('Diplomacy.CivilWar.Factions.RebelFaction', 'Rename', 'TextObject'),
             @('Diplomacy.CivilWar.Factions.RebelFaction', 'EnforceSuccess', ''),
             @('Diplomacy.CivilWar.Factions.RebelFaction', 'GetPlayerParticipationText', 'Boolean'),
-            @('Diplomacy.CivilWar.FactionNameInquiry', 'ShowForFaction', 'TextObject Action`1'))) {
+            @('Diplomacy.CivilWar.FactionNameInquiry', 'ShowForFaction', 'TextObject Action`1'),
+            @('Diplomacy.CivilWar.Actions.RecruitFactionSupportAction', 'CanRecruit', 'Clan RebelFaction TextObject& Boolean'),
+            @('Diplomacy.CivilWar.Actions.RecruitFactionSupportAction', 'TryAskForSupport', 'Clan RebelFaction TextObject&'),
+            @('Diplomacy.CivilWar.Actions.RecruitFactionSupportAction', 'TryBeginPersuasion', 'Clan RebelFaction TextObject&'),
+            @('Diplomacy.CivilWar.Actions.RecruitFactionSupportAction', 'TryCompletePersuasion', 'FactionRecruitmentRecord Boolean TextObject&'),
+            @('Diplomacy.CivilWar.FactionRecruitmentManager', 'IsPledgeValid', 'FactionRecruitmentRecord'),
+            @('Diplomacy.CivilWar.FactionRecruitmentManager', 'GetPledgeDaysRemaining', 'Clan RebelFaction'))) {
         $takes = @($find.Invoke($call[0]).GetMethod($call[1], $any).GetParameters() | ForEach-Object { $_.ParameterType.Name }) -join ' '
         Assert-True ($takes -eq $call[2]) "$($call[1]) takes: $takes"
     }
@@ -155,10 +173,21 @@ try {
     $one = [Activator]::CreateInstance($settingsType, $true)
     $two = [Activator]::CreateInstance($settingsType, $true)
     $values.GetMethod('TurnOffUnbuilt', $all).Invoke($null, [object[]]@($one))
+    Assert-True ($settingsType.GetProperty('EnablePlayerFactionRecruitment', $all).GetValue($one, $null)) 'player faction recruitment is not turned off for co-op'
+    # A value that differs from the defaults, so the travel of the settings is proven.
+    $prop = $settingsType.GetProperty('InfluenceDecayPercentage', $all)
+    $prop.SetValue($one, [System.Convert]::ToSingle([double]$prop.GetValue($one, $null) + 0.25), $null)
     $sent = $values.GetMethod('Write', $all).Invoke($null, [object[]]@($one))
     $differs = $sent -ne $values.GetMethod('Write', $all).Invoke($null, [object[]]@($two))
     $values.GetMethod('Set', $all).Invoke($null, [object[]]@($two, $sent))
-    Assert-True ($differs -and $sent -eq $values.GetMethod('Write', $all).Invoke($null, [object[]]@($two))) "$($sent.Split("`n").Count) settings arrive as sent"
+    $back = $values.GetMethod('Write', $all).Invoke($null, [object[]]@($two))
+    if ($sent -ne $back) {
+        $before = $sent.Split("`n"); $after = $back.Split("`n")
+        for ($i = 0; $i -lt [Math]::Max($before.Count, $after.Count); $i++) {
+            if ($before[$i] -ne $after[$i]) { Write-Host "note  settings differ: '$($before[$i])' -> '$($after[$i])'" }
+        }
+    }
+    Assert-True ($differs -and $sent -eq $back) "$($sent.Split("`n").Count) settings arrive as sent"
 
     # Both sides' patches on this Diplomacy, in this process only. The server's Harmony needs the server, so not in PowerShell 7.
     if (-not $server) {

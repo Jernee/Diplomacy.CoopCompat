@@ -1,4 +1,4 @@
-Diplomacy Coop Compat v2.0.2 (by Coodsz; fork fixes in HANDOVER.md §9)
+Diplomacy Coop Compat v2.1.0 (by Coodsz; fork fixes in HANDOVER.md §9)
 
 Makes the Diplomacy mod work in Bannerlord Coop. The server runs Diplomacy and
 decides everything, and every player's game shows the same result. Single
@@ -17,6 +17,10 @@ What works
   their own screen.
 - Rebel factions and civil wars. Found a faction, join one, leave it, rename it
   and start the war.
+- Recruiting clans into your rebel faction (Diplomacy 1.5.4). Recruit Support
+  lists the clans you can approach; ask a leader in person or by messenger, or
+  make your case with Charm for influence. The server charges the influence,
+  keeps the cooldowns and pledges and joins the clan.
 - Messengers. Only you hear when yours arrives, and then you can talk to the
   lord from the map.
 - A kingdom with no town or castle left that makes peace while another war goes
@@ -38,7 +42,6 @@ Good to know
   hour on the map.
 - A messenger can't go to another player. In the talk you can't ask the lord to
   join your army.
-- Getting a clan into your faction by talking to its leader is off.
 
 Install
 1. Every player: Bannerlord.Harmony, Bannerlord.ButterLib,

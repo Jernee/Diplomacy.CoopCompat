@@ -42,6 +42,8 @@ namespace DiplomacyCoopCompat
         [ProtoMember(5)] public readonly string Name;
         // Added in v2.0.1: the PC's click number, echoed on the answer.
         [ProtoMember(6)] public readonly int Id;
+        // Added in v2.1.0: a second thing an ask is about, such as the clan a recruitment is for.
+        [ProtoMember(7)] public readonly string OtherId;
 
         internal NetworkDiplomacyRequest(Request request)
         {
@@ -51,9 +53,10 @@ namespace DiplomacyCoopCompat
             Amount = request.Amount;
             Name = request.Name;
             Id = request.Id;
+            OtherId = request.OtherId;
         }
 
-        internal Request Read() => new Request { Kind = Kind, TargetId = TargetId, SettlementId = SettlementId, Amount = Amount, Name = Name, Id = Id };
+        internal Request Read() => new Request { Kind = Kind, TargetId = TargetId, SettlementId = SettlementId, Amount = Amount, Name = Name, Id = Id, OtherId = OtherId };
     }
 
     // Server to that player, once for each request. Reason is null when it was done.

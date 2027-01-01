@@ -39,6 +39,7 @@ namespace DiplomacyCoopCompat
         {
             End();
             Questions.Forget();
+            Recruitment.Forget();
             if (!campaign || !CoopSession.OnPlayerPc)
                 return;
             Try(() =>

@@ -23,6 +23,7 @@ New here? [GUIDE.md](GUIDE.md) shows how to work on this with your agents, with 
 | P3, alliance, pacts, fiefs and gold | Built, in `Requests.cs`, `Pacts.cs` and `Fiefs.cs` |
 | P4, civil wars | Built, in `Factions.cs` |
 | Messengers stay off | Built, in `Messengers.cs` |
+| P5, player recruitment (1.5.4) | Built, in `Recruitment.cs`; the talk runs on the PC and its three changes go to the server |
 
 My advice is to go on from `v2` and drop the older files in the root once v2 runs for you. I left your files alone. The only changes outside this folder are the new `AGENTS.md` and three lines in your csproj, so your build doesn't pick up the files in `v2`.
 
@@ -123,7 +124,8 @@ For the game, use the official dedicated server through its Server GUI. The READ
 - Messengers can't go to another player. In the talk you can't ask the lord to join your army.
 - Peace with a kingdom that a player rules goes through the game's own Propose button.
 - Hosting from the game's own menu is not supported, only the dedicated server.
-- `EnablePlayerFactionRecruitment` and `PlayerDiplomacyControl` stay off.
+- `PlayerDiplomacyControl` stays off.
+- Player recruitment (1.5.4) is built (see §11); its talk needs a game test with two players.
 - In a game hosted from the game's own menu, old war exhaustion can come back in single player after a peace and a new war.
 
 **Code clean ups worth doing later**
@@ -165,3 +167,14 @@ GPL-3.0, the same as your repo and my v1.1.1. Diplomacy itself is CC BY-NC-SA 4.
 
 - `v2/SubModule.xml` now names the versions it is built for: `Bannerlord.Harmony` v2.4.2 and `Bannerlord.Diplomacy` v1.5.7 (both in `DependedModules` and in `DependedModuleMetadatas`). Neither has a version-free entry any more, so the launcher no longer shows `(i-1.-1.-1.-1)` for this module.
 - The other warnings a fresh install sees (UIExtenderEx wanting Harmony 2.3.3, ButterLib/MCM wanting 2.2.2, Diplomacy wanting the official modules 1.4.0.0) come from those mods' own `SubModule.xml` and are only launcher notices about newer installed versions; this module can't silence them. Version raised to v2.0.2.
+
+## 11. Player faction recruitment (v2.1.0)
+
+- Diplomacy 1.5.4's player recruitment is on (`EnablePlayerFactionRecruitment` left `SettingsValues.Unbuilt`). The **Recruit Support** window is Diplomacy's own on the PC, fed by a new `Recruitment` state part (clan, leading clan, demand, cooldown, pledge, bonus).
+- The talk with a lord (in person or by messenger) runs on the PC. `RecruitFactionSupportAction.TryAskForSupport`, `TryBeginPersuasion` and `TryCompletePersuasion` are patched on the PC to send `RecruitAsk`, `RecruitBegin`, `RecruitComplete`, `RecruitCancel`; the server checks and runs Diplomacy's own methods as the player and joins the clan. `FactionRecruitmentBehavior.EndConversation` tells the server when a begun persuasion is abandoned; `FactionRecruitmentManager.Cleanup` does nothing on a PC.
+- `NetworkDiplomacyRequest` got `OtherId` (7). `Requests.Ask` takes `other`; asks with no expected answer use `Requests.Unanswered` ids. A refused answer makes the PC ask for the full state again, because it may have shown what Diplomacy's rules predicted.
+- A pending attempt left by a player who disconnects is resolved by `Recruitment.Hour` after 10 real minutes.
+- After the OpenRouter review (Gemini 4 Neon, Opus 5.6): `FactionRecruitmentManager.IsPledgeValid` is patched on both sides (it asks for the recruiting player's own `Clan.PlayerClan`, which the server and other PCs are not); the stalled-talk timeout is 10 real minutes, not campaign hours; a cooldown record of an ended faction goes out without a faction and the PC keeps it; a `Factions` push rebinds the open talk's `_faction`; the state part also carries the server's support scores and the PC's `RebelFactionScoringModel.GetDemandScore` uses them; ownership is checked before anything changes; another player's clan is refused; Complete supersedes an unanswered Begin; Cancel is sent whenever an attempt is open; a refused answer asks for the full state again; the pledge reply reads the days at once.
+- Round two of the OpenRouter review confirmed 13 of 14 fixes and found: the talk's `_attempt` still held the old faction after a mid-talk `Factions` push (`CompleteThroughServer` / `EndedThroughServer` now look up the current faction); `List` scored every clan without guarding a transiently leaderless clan or an exception from Diplomacy's scoring; `PcSession.Begin` did not clear this module's static recruitment state. All fixed, with tests.
+- Known limit: for factions a player leads, the PC's score tooltips show the server's total without Diplomacy's per-line breakdown (the server sends the number, not the lines).
+- Tests: 127 pass. Module and addon build against the 1.5.7 reference assemblies and Coop's `0Harmony`. The two PowerShell checks and the game test in `RECRUITMENT-PLAN.md` have not been run.

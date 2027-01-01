@@ -20,6 +20,7 @@ namespace DiplomacyCoopCompat
             ("Expansionism", Expansionism.Read, (text, link, tell) => Expansionism.Write(text, link)),
             ("Kingdoms", Kingdoms.Read, Kingdoms.Write),
             (nameof(Factions), Factions.Read, Factions.Write),
+            (nameof(Recruitment), Recruitment.Read, (text, link, tell) => Recruitment.Write(text, link)),
         };
 
         private static Dictionary<string, string> _sent = new Dictionary<string, string>();
@@ -73,7 +74,7 @@ namespace DiplomacyCoopCompat
             if (PcSession.Broken || !PcSession.Active || (!push.Full && Features.On == null))
                 return false;
             var needsAll = !Use(push, link);
-            if (push.Parts.ContainsKey(nameof(Factions)))
+            if (push.Parts.ContainsKey(nameof(Factions)) || push.Parts.ContainsKey(nameof(Recruitment)))
                 Factions.RefreshWindow();
             // One that got all of it and still differs would only get the same again.
             return needsAll && !push.Full;
@@ -89,6 +90,14 @@ namespace DiplomacyCoopCompat
                 foreach (var part in Parts)
                     if (push.Parts.TryGetValue(part.Name, out var text))
                         part.Write(text, link, Features.On != null);
+                // The factions were made anew: the records of who is pledged to which, and the talk's, must point at them.
+                if (push.Parts.ContainsKey(nameof(Factions)))
+                {
+                    if (push.Parts.ContainsKey(nameof(Recruitment)))
+                        Recruitment.Rebind();
+                    else
+                        Recruitment.Rewrite(link);
+                }
                 Wars.Write(push, link);
                 Features.On = push.On.Split(',');
                 if (push.Full && firstState)

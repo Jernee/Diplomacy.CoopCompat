@@ -15,7 +15,7 @@ namespace DiplomacyCoopCompat
         private static IEnumerable<string> Shared =>
             SettingsValues.Unbuilt.Concat(new[] { SettingsValues.KeepFief, SettingsValues.WarExhaustion }).Select(name => "Diplomacy.Settings." + name)
                 .Concat(Pacts.Needed).Concat(Fiefs.Needed).Concat(Expansionism.Needed).Concat(Kingdoms.Needed).Concat(Factions.Needed).Concat(Wars.Needed)
-                .Concat(Questions.Needed).Concat(Messengers.Needed).Concat(Patches.Targets).Concat(Patches.Fields);
+                .Concat(Questions.Needed).Concat(Messengers.Needed).Concat(Recruitment.Needed).Concat(Patches.Targets).Concat(Patches.Fields);
 
         // What a player's PC uses.
         internal static IEnumerable<string> PcNeeds => PcSession.Needed.Concat(Shared);

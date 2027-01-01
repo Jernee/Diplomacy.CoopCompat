@@ -32,6 +32,7 @@
     <Compile Include="..\..\Questions.cs" Link="Module\Questions.cs" />
     <Compile Include="..\..\Kingdoms.cs" Link="Module\Kingdoms.cs" />
     <Compile Include="..\..\Factions.cs" Link="Module\Factions.cs" />
+    <Compile Include="..\..\Recruitment.cs" Link="Module\Recruitment.cs" />
     <Compile Include="..\..\Messengers.cs" Link="Module\Messengers.cs" />
     <Compile Include="..\..\SharedState.cs" Link="Module\SharedState.cs" />
     <Compile Include="..\..\HourlyStep.cs" Link="Module\HourlyStep.cs" />

@@ -90,6 +90,7 @@ namespace DiplomacyCoopCompat
             Questions.Forget();
             SharedState.Forget();
             Factions.Forget();
+            Recruitment.Forget();
             CoopLink.PlayersAreBack = false;
             var campaign = (CampaignGameStarter)starter;
             campaign.AddBehavior(new HourlyPush());

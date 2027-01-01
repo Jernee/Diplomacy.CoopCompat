@@ -237,6 +237,21 @@ namespace DiplomacyCoopCompat
         // A new campaign in this process: nothing from the last one.
         internal static void Forget() => Endings.Clear();
 
+        // The faction a leading clan and a demand name. Null when there is none.
+        internal static object FactionFor(Clan sponsor, int demand) =>
+            sponsor == null ? null : All().FirstOrDefault(faction => Sponsor(faction) == sponsor && Demand(faction) == demand);
+
+        internal static object FactionFor(ICoopLink link, string sponsorClanId, int demand) =>
+            link != null && link.TryGet<Clan>(sponsorClanId, out var sponsor) ? FactionFor(sponsor, demand) : null;
+
+        internal static Clan SponsorOf(object faction) => Sponsor(faction);
+
+        internal static int DemandOf(object faction) => Demand(faction);
+
+        internal static bool Contains(object faction) => faction != null && All().Contains(faction);
+
+        internal static List<object> Every() => All();
+
         // What a player's request says about a faction. A clan leads at most one of each kind.
         internal static bool Ask(string kind, object faction, string name = null, string done = null) =>
             Requests.Ask(kind, Sponsor(faction), amount: Demand(faction), name: name, done: done);

@@ -60,6 +60,8 @@ namespace TaleWorlds.Localization
     {
         private readonly string _text;
         public TextObject(string value = "", Dictionary<string, object> attributes = null) => _text = value;
+        public static TextObject GetEmpty() => new TextObject();
+        public bool IsEmpty() => string.IsNullOrEmpty(_text);
         // The game drops this mark for a text without a translation.
         public override string ToString() => _text.StartsWith("{=!}") ? _text.Substring(4) : _text;
     }
@@ -122,7 +124,9 @@ namespace TaleWorlds.CampaignSystem
         public double ToDays => ToMilliseconds / 86400000;
         public static int HoursInDay = 24;
         public bool IsPast => Now.ToMilliseconds > ToMilliseconds;
+        public static CampaignTime Zero => new CampaignTime();
         public static CampaignTime HoursFromNow(float hours) => new CampaignTime { ToMilliseconds = Now.ToMilliseconds + hours * 3600000 };
+        public static CampaignTime DaysFromNow(float days) => new CampaignTime { ToMilliseconds = Now.ToMilliseconds + days * 86400000 };
         public static CampaignTime Milliseconds(long value) => new CampaignTime { ToMilliseconds = value };
     }
 
@@ -154,6 +158,7 @@ namespace TaleWorlds.CampaignSystem
         public Clan Clan;
         public int Gold;
         public bool IsCommander;
+        public bool IsPrisoner;
     }
 
     public sealed class Clan
@@ -174,10 +179,18 @@ namespace TaleWorlds.CampaignSystem
         public CampaignTime WarStartDate { get; set; }
     }
 
+    public struct ExplainedNumber
+    {
+        public ExplainedNumber(float baseNumber, bool includeDescriptions = false, TaleWorlds.Localization.TextObject baseText = null) => ResultNumber = baseNumber;
+        public float ResultNumber { get; }
+        public override string ToString() => ResultNumber.ToString();
+    }
+
     public sealed class Kingdom
     {
         public static readonly List<Kingdom> All = new List<Kingdom>();
         public string Name;
+        public readonly List<Clan> Clans = new List<Clan>();
         public string StringId => Name;
         // In the game an object's number, by which Diplomacy orders the two sides of a war.
         public int Id;

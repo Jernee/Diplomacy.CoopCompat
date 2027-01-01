@@ -2179,6 +2179,60 @@ public sealed class DiplomacyPatchTests : IDisposable
     }
 
     [Fact]
+    public void Completing_after_a_faction_push_pledges_against_the_current_faction()
+    {
+        var (own, lead, member) = Rebels();
+        _link.Players.Add(lead);
+        (Clan.PlayerClan, Hero.MainHero, lead.Influence, CampaignTime.Now) = (lead, lead.Leader, 100, Day(1));
+        Found(new AbdicationFaction(lead));
+        FactionRecruitmentManager.Instance = new FactionRecruitmentManager();
+        var factionsText = Server(new Settings(), SharedState.Full).Parts["Factions"];
+        void Answer() => Requests.Answered(null);
+
+        CoopSession.OnServer = false;
+        _harmony.UnpatchAll(_harmony.Id);
+        StartSession();
+        Features.On = ["DeclareWar"];
+        var pc = FactionRecruitmentManager.Instance = new FactionRecruitmentManager();
+        RebelFactionManager.Instance = new RebelFactionManager();
+        Factions.Write(factionsText, _link, false);
+        var first = Assert.Single(RebelFactionManager.Instance.RebelFactions[own]);
+        member.CurrentTotalStrength = 80;
+        var attempt = RecruitFactionSupportAction.TryBeginPersuasion(member, first, out _);
+        Assert.NotNull(attempt);
+        Assert.Same(first, attempt.Faction);
+        Answer();
+        Assert.NotNull(Factions.FactionFor(lead, 1));
+
+        // A push during the talk: new faction objects, and the pending record points at the new one. The talk's record does not.
+        Factions.Write(factionsText, _link, false);
+        var current = Assert.Single(RebelFactionManager.Instance.RebelFactions[own]);
+        Assert.NotSame(first, current);
+        Recruitment.Write("Record|member|lead|1|0|0|" + SharedState.Stamp(CampaignTime.DaysFromNow(14)) + "|0|25", _link);
+        Assert.Same(current, Assert.Single(pc._records).Faction);
+
+        // The player wins: the pledge lands on the faction the PC has now, so the lord's reply reads the days.
+        Assert.True(RecruitFactionSupportAction.TryCompletePersuasion(attempt, true, out _));
+        Assert.Contains(member, current.Clans);
+        Assert.Equal(30, pc.GetPledgeDaysRemaining(member, current));
+    }
+
+    [Fact]
+    public void A_clan_without_a_leader_does_not_break_the_servers_recruitment_list()
+    {
+        var (own, lead, member) = Rebels();
+        _link.Players.Add(lead);
+        (Clan.PlayerClan, Hero.MainHero, lead.Influence, CampaignTime.Now) = (lead, lead.Leader, 100, Day(1));
+        Found(new AbdicationFaction(lead));
+        FactionRecruitmentManager.Instance = new FactionRecruitmentManager();
+        var orphan = new Clan { Name = "orphan", Kingdom = own, Leader = null };
+        own.Clans.Add(orphan);
+        var full = Server(new Settings(), SharedState.Full);
+        Assert.Contains("Score|lead|1|member|", full.Parts["Recruitment"]);
+        Assert.DoesNotContain("orphan", full.Parts["Recruitment"]);
+    }
+
+    [Fact]
     public void A_talk_open_during_a_faction_push_keeps_pointing_at_the_servers_faction()
     {
         var (_, lead, member) = Rebels();

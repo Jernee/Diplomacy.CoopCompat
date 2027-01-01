@@ -175,8 +175,19 @@ namespace DiplomacyCoopCompat
                     continue;
                 var demand = Factions.DemandOf(faction).ToString(CultureInfo.InvariantCulture);
                 foreach (var clan in kingdom.Clans)
-                    if (clan != null && link.TryGetId(clan, out var clanId))
-                        lines.Add(string.Join("|", ScoreLine, sponsorId, demand, clanId, Support(clan, faction).ToString("R", CultureInfo.InvariantCulture)));
+                {
+                    if (clan?.Leader == null || !link.TryGetId(clan, out var clanId))
+                        continue;
+                    // A clan in a transient state (a ruler waiting for the player to pick an heir, for one) must not stop the whole list.
+                    float score;
+                    try { score = Support(clan, faction); }
+                    catch (Exception e)
+                    {
+                        ModLog.Write("WARNING: Diplomacy could not score " + clan.Name + " for a recruitment list: " + e.Message);
+                        continue;
+                    }
+                    lines.Add(string.Join("|", ScoreLine, sponsorId, demand, clanId, score.ToString("R", CultureInfo.InvariantCulture)));
+                }
             }
             return string.Join("\n", lines.OrderBy(line => line, StringComparer.Ordinal));
         }
@@ -376,6 +387,8 @@ namespace DiplomacyCoopCompat
             }
             var sponsor = Factions.SponsorOf(faction);
             var demand = Factions.DemandOf(faction);
+            // A push during the talk made new faction objects; the talk's record still holds the old one.
+            faction = Factions.FactionFor(sponsor, demand) ?? faction;
             if (!persuaded)
             {
                 TellServer(Cancel, sponsor, clan, demand);
@@ -413,8 +426,10 @@ namespace DiplomacyCoopCompat
             var faction = DiplomacyMod.Get(attempt, "Faction");
             if (clan != null && faction != null)
             {
-                TellServer(Cancel, Factions.SponsorOf(faction), clan, Factions.DemandOf(faction));
-                ResolveLocal(clan, faction, pledged: false);
+                var sponsor = Factions.SponsorOf(faction);
+                var demand = Factions.DemandOf(faction);
+                TellServer(Cancel, sponsor, clan, demand);
+                ResolveLocal(clan, Factions.FactionFor(sponsor, demand) ?? faction, pledged: false);
             }
             return true;
         }

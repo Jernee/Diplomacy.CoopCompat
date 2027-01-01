@@ -2,19 +2,19 @@
 <Module>
     <Name value="Diplomacy Coop Compat"/>
     <Id value="Diplomacy.CoopCompat"/>
-    <Version value="v2.0.1"/>
+    <Version value="v2.0.2"/>
     <ModuleType value="Community"/>
     <Official value="false"/>
     <DefaultModule value="false"/>
     <SingleplayerModule value="true"/>
     <MultiplayerModule value="false"/>
     <DependedModules>
-        <DependedModule Id="Bannerlord.Harmony"/>
-        <DependedModule Id="Bannerlord.Diplomacy"/>
+        <DependedModule Id="Bannerlord.Harmony" DependentVersion="v2.4.2"/>
+        <DependedModule Id="Bannerlord.Diplomacy" DependentVersion="v1.5.7"/>
     </DependedModules>
     <DependedModuleMetadatas>
-        <DependedModuleMetadata id="Bannerlord.Harmony" order="LoadBeforeThis"/>
-        <DependedModuleMetadata id="Bannerlord.Diplomacy" order="LoadBeforeThis"/>
+        <DependedModuleMetadata id="Bannerlord.Harmony" order="LoadBeforeThis" version="v2.4.2"/>
+        <DependedModuleMetadata id="Bannerlord.Diplomacy" order="LoadBeforeThis" version="v1.5.7"/>
         <DependedModuleMetadata id="Coop" order="LoadBeforeThis" optional="true"/>
         <DependedModuleMetadata id="CoopNightly" order="LoadBeforeThis" optional="true"/>
     </DependedModuleMetadatas>

@@ -160,3 +160,8 @@ GPL-3.0, the same as your repo and my v1.1.1. Diplomacy itself is CC BY-NC-SA 4.
 - `NetworkAskDiplomacyState` is limited to one per second per connection; sending state is guarded.
 - Hardening: unknown war record kinds, `{=!}` text, case-insensitive faction swaps, null-safe ruler checks, whole-number settings parsed as `int`, the peace replacement path is guarded.
 - `LICENSE.txt` is the full GPL-3.0 text. `Coop 0.1.10` is now described as "a Coop nightly with `Coop.Api`". Version raised to v2.0.1.
+
+## 10. Version dependency metadata (v2.0.2)
+
+- `v2/SubModule.xml` now names the versions it is built for: `Bannerlord.Harmony` v2.4.2 and `Bannerlord.Diplomacy` v1.5.7 (both in `DependedModules` and in `DependedModuleMetadatas`). Neither has a version-free entry any more, so the launcher no longer shows `(i-1.-1.-1.-1)` for this module.
+- The other warnings a fresh install sees (UIExtenderEx wanting Harmony 2.3.3, ButterLib/MCM wanting 2.2.2, Diplomacy wanting the official modules 1.4.0.0) come from those mods' own `SubModule.xml` and are only launcher notices about newer installed versions; this module can't silence them. Version raised to v2.0.2.

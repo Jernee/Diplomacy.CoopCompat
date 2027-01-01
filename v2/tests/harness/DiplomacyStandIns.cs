@@ -27,6 +27,12 @@ namespace Diplomacy
         public bool EnableFiefReturn { get; set; } = true;
         public bool EnableKingdomElimination { get; set; } = true;
         public bool EnablePlayerFactionRecruitment { get; set; } = true;
+        public int FactionRecruitmentInfluenceCost { get; set; } = 25;
+        public int FactionRecruitmentPersuasionBonus { get; set; } = 25;
+        public int FactionRecruitmentCooldownInDays { get; set; } = 14;
+        public int FactionRecruitmentPledgeInDays { get; set; } = 30;
+        public bool EnableFactionRecruitmentRelationshipEffect { get; set; } = true;
+        public int FactionRecruitmentRelationshipEffect { get; set; } = 25;
         public bool PlayerDiplomacyControl { get; set; }
         public float DailyChanceToStartRebelFaction { get; set; } = 0.05f;
         public float DailyChanceToJoinRebelFaction { get; set; } = 0.1f;
@@ -108,7 +114,13 @@ namespace Diplomacy.CampaignBehaviors
     internal sealed class ExpansionismBehavior : Behavior { public override void RegisterEvents() => Ran.Note(this); }
     internal sealed class CooldownBehavior : Behavior { public override void RegisterEvents() => Ran.Note(this); }
     internal sealed class FiefProvenanceBehavior : Behavior { public override void RegisterEvents() => Ran.Note(this); }
-    internal sealed class FactionRecruitmentBehavior : Behavior { public override void RegisterEvents() => Ran.Note(this); }
+    internal sealed class FactionRecruitmentBehavior : Behavior
+    {
+        internal object _faction, _target, _attempt, _response;
+        public override void RegisterEvents() => Ran.Note(this);
+        private void AskForSupport() => Ran.Note(this);
+        private void EndConversation() => Ran.Note(this);
+    }
 
     internal sealed class MaintainInfluenceBehavior : Behavior
     {
@@ -618,6 +630,108 @@ namespace Diplomacy.CivilWar
             Named = onNamed;
         }
     }
+
+    // Diplomacy's records of recruitment attempts: cooldown from the start, pledge on success.
+    internal sealed class FactionRecruitmentRecord
+    {
+        private readonly Clan _clan;
+        private readonly Hero _leader;
+        private readonly Factions.RebelFaction _faction;
+        private readonly CampaignTime _cooldownUntil;
+        private CampaignTime _pledgeUntil;
+        private bool _resolved;
+        private readonly float _bonus;
+        private readonly float _pledgeDuration;
+
+        public Clan Clan => _clan;
+        public Hero Leader => _leader;
+        public Factions.RebelFaction Faction => _faction;
+        public CampaignTime CooldownUntil => _cooldownUntil;
+        public CampaignTime PledgeUntil => _pledgeUntil;
+        public float Bonus => _bonus;
+        public bool Resolved => _resolved;
+
+        public FactionRecruitmentRecord(Clan clan, Factions.RebelFaction faction, float bonus, float cooldownDays, float pledgeDays)
+        {
+            (_clan, _leader, _faction, _bonus, _pledgeDuration) = (clan, clan?.Leader, faction, bonus, pledgeDays);
+            _cooldownUntil = CampaignTime.DaysFromNow(cooldownDays);
+        }
+
+        public void Resolve(bool pledged)
+        {
+            _resolved = true;
+            if (pledged)
+                _pledgeUntil = CampaignTime.DaysFromNow(_pledgeDuration);
+        }
+
+        public void EndPledge() => _pledgeUntil = CampaignTime.Zero;
+    }
+
+    internal sealed class FactionRecruitmentManager
+    {
+        internal List<FactionRecruitmentRecord> _records = new List<FactionRecruitmentRecord>();
+        public static FactionRecruitmentManager Instance { get; internal set; } = new FactionRecruitmentManager();
+
+        public int GetCooldownDaysRemaining(Clan clan)
+        {
+            var record = _records.FirstOrDefault(r => r.Clan == clan);
+            return record == null ? 0 : Math.Max(0, (int)Math.Ceiling(record.CooldownUntil.ToDays - CampaignTime.Now.ToDays));
+        }
+
+        public int GetPledgeDaysRemaining(Clan clan, Factions.RebelFaction faction)
+            => HasActivePledge(clan, faction) ? (int)Math.Ceiling(_records.First(r => r.Clan == clan && r.Faction == faction).PledgeUntil.ToDays - CampaignTime.Now.ToDays) : 0;
+
+        public bool HasActivePledge(Clan clan, Factions.RebelFaction faction) => GetPledgedFaction(clan) == faction;
+
+        public Factions.RebelFaction GetPledgedFaction(Clan clan)
+        {
+            var record = _records.FirstOrDefault(r => r.Clan == clan);
+            return record != null && record.PledgeUntil.ToDays > CampaignTime.Now.ToDays && IsPledgeValid(record) ? record.Faction : null;
+        }
+
+        // Diplomacy's own check, which asks for the recruiting player's Clan.PlayerClan.
+        private static bool IsPledgeValid(FactionRecruitmentRecord record)
+        {
+            Ran.Note(typeof(FactionRecruitmentManager));
+            if (record == null)
+                return false;
+            var clan = record.Clan;
+            var faction = record.Faction;
+            return faction != null && !faction.ParentKingdom.IsEliminated && clan.Leader == record.Leader && !clan.IsMinorFaction
+                   && faction.Clans.Contains(clan) && faction.SponsorClan == Clan.PlayerClan
+                   && RebelFactionManager.Of(faction.ParentKingdom).Contains(faction)
+                   && Actions.JoinFactionAction.IsEligibleMember(clan, faction);
+        }
+
+        public bool HasPendingAttempt(Clan clan) => _records.Any(r => r.Clan == clan && !r.Resolved);
+
+        public FactionRecruitmentRecord StartAttempt(Clan clan, Factions.RebelFaction faction, float bonus, float cooldownDays, float pledgeDays)
+        {
+            _records.RemoveAll(r => r.Clan == clan);
+            var record = new FactionRecruitmentRecord(clan, faction, bonus, cooldownDays, pledgeDays);
+            _records.Add(record);
+            return record;
+        }
+
+        public bool IsPendingAttempt(FactionRecruitmentRecord record) => record != null && !record.Resolved && _records.Contains(record);
+
+        public void Cleanup()
+        {
+            Ran.Note(typeof(FactionRecruitmentManager));
+            foreach (var record in _records.Where(r => !IsPledgeValid(r)))
+                record.EndPledge();
+            _records.RemoveAll(r => r.Resolved && r.CooldownUntil.ToDays <= CampaignTime.Now.ToDays && r.PledgeUntil.ToDays <= CampaignTime.Now.ToDays);
+        }
+    }
+}
+
+namespace Diplomacy.CivilWar.Scoring
+{
+    internal sealed class RebelFactionScoringModel
+    {
+        public const float RequiredScore = 100f;
+        public static ExplainedNumber GetDemandScore(Clan clan, Factions.RebelFaction rebelFaction) => new ExplainedNumber(clan?.CurrentTotalStrength ?? 0f);
+    }
 }
 
 namespace Diplomacy.CivilWar.Factions
@@ -731,6 +845,7 @@ namespace Diplomacy.CivilWar.Factions
 namespace Diplomacy.CivilWar.Actions
 {
     using Factions;
+    using Diplomacy.CivilWar.Scoring;
 
     internal sealed class CreateFactionAction
     {
@@ -754,6 +869,9 @@ namespace Diplomacy.CivilWar.Actions
 
     internal sealed class JoinFactionAction
     {
+        internal static bool IsEligibleMember(Clan clan, RebelFaction rebelFaction) =>
+            clan != null && rebelFaction != null && clan.Kingdom == rebelFaction.ParentKingdom && !clan.IsMinorFaction && !clan.IsUnderMercenaryService;
+
         public static bool CanApply(Clan clan, RebelFaction rebelFaction, out TextObject reason) => (reason = CanApply(clan, rebelFaction).FirstOrDefault()) == null;
 
         public static IEnumerable<TextObject> CanApply(Clan clan, RebelFaction rebelFaction)
@@ -774,6 +892,121 @@ namespace Diplomacy.CivilWar.Actions
             rebelFaction.StartRebellion(rebels);
             foreach (var clan in rebelFaction.Clans)
                 clan.Kingdom = rebels;
+        }
+    }
+
+    // Player recruitment as Diplomacy 1.5.4 wrote it: the score is the clan's strength, the pledge keeps a clan in its faction.
+    internal static class RecruitFactionSupportAction
+    {
+        public static bool CanRecruit(Clan clan, RebelFaction faction, out TextObject reason, bool checkCooldown = true)
+        {
+            reason = TextObject.GetEmpty();
+            if (!Settings.Instance!.EnablePlayerFactionRecruitment)
+                reason = new TextObject("Player faction recruitment is disabled.");
+            else if (faction.SponsorClan != Clan.PlayerClan || faction.SponsorClan.Leader != Hero.MainHero)
+                reason = new TextObject("You must lead this faction to recruit supporters.");
+            else if (faction.AtWar || RebelFactionManager.Of(faction.ParentKingdom).Any(f => f.AtWar))
+                reason = new TextObject("Recruitment is only available while your faction is gathering support.");
+            else if (clan == null || clan.Leader == null)
+                reason = new TextObject("This clan has no leader to approach.");
+            else if (clan.Kingdom != faction.ParentKingdom)
+                reason = new TextObject("This clan belongs to a different kingdom.");
+            else if (clan.IsMinorFaction)
+                reason = new TextObject("Minor factions cannot be recruited into a rebel faction.");
+            else if (clan.Leader.IsPrisoner)
+                reason = new TextObject("This clan's leader is a prisoner and cannot pledge support.");
+            else if (checkCooldown && FactionRecruitmentManager.Instance!.HasPendingAttempt(clan))
+                reason = new TextObject("You are already making your case to this clan.");
+            else if (checkCooldown && FactionRecruitmentManager.Instance!.GetCooldownDaysRemaining(clan) > 0)
+                reason = new TextObject("You must wait " + FactionRecruitmentManager.Instance!.GetCooldownDaysRemaining(clan) + " more days before approaching this clan again.");
+            else if (!JoinFactionAction.CanApply(clan, faction, out var joinReason))
+                reason = joinReason;
+            return reason.IsEmpty();
+        }
+
+        public static float GetSupport(Clan clan, RebelFaction faction) => RebelFactionScoringModel.GetDemandScore(clan, faction).ResultNumber;
+
+        public static bool CanSeekSupport(float score, out TextObject reason)
+        {
+            reason = TextObject.GetEmpty();
+            if (score >= RebelFactionScoringModel.RequiredScore)
+                return true;
+            return score + Settings.Instance!.FactionRecruitmentPersuasionBonus >= RebelFactionScoringModel.RequiredScore && CanPay(out reason);
+        }
+
+        public static bool CanSeekSupport(Clan clan, RebelFaction faction, out TextObject reason) =>
+            CanRecruit(clan, faction, out reason) && CanSeekSupport(GetSupport(clan, faction), out reason);
+
+        private static bool CanPay(out TextObject reason)
+        {
+            reason = TextObject.GetEmpty();
+            if (Clan.PlayerClan.Influence >= Settings.Instance!.FactionRecruitmentInfluenceCost)
+                return true;
+            reason = new TextObject("Not enough influence!");
+            return false;
+        }
+
+        public static bool CanPersuade(Clan clan, RebelFaction faction, out TextObject reason)
+        {
+            reason = TextObject.GetEmpty();
+            if (!CanRecruit(clan, faction, out reason))
+                return false;
+            var score = GetSupport(clan, faction);
+            if (score >= RebelFactionScoringModel.RequiredScore)
+                reason = new TextObject("This clan already supports your demand. Ask for its support directly.");
+            else if (score + Settings.Instance!.FactionRecruitmentPersuasionBonus < RebelFactionScoringModel.RequiredScore)
+                reason = new TextObject("This clan is too opposed to your demand. Improve its reasons to support you before trying persuasion.");
+            else
+                return CanPay(out reason);
+            return reason.IsEmpty();
+        }
+
+        public static bool TryAskForSupport(Clan clan, RebelFaction faction, out TextObject reason)
+        {
+            Ran.Note(typeof(RecruitFactionSupportAction));
+            reason = TextObject.GetEmpty();
+            if (!CanRecruit(clan, faction, out reason))
+                return false;
+            if (GetSupport(clan, faction) < RebelFactionScoringModel.RequiredScore)
+            {
+                reason = new TextObject("I am not ready to support your demand. You will have to convince me.");
+                return false;
+            }
+            var record = FactionRecruitmentManager.Instance!.StartAttempt(clan, faction, 0f,
+                Settings.Instance!.FactionRecruitmentCooldownInDays, Settings.Instance!.FactionRecruitmentPledgeInDays);
+            faction.AddClan(clan);
+            record.Resolve(true);
+            return true;
+        }
+
+        public static FactionRecruitmentRecord TryBeginPersuasion(Clan clan, RebelFaction faction, out TextObject reason)
+        {
+            Ran.Note(typeof(RecruitFactionSupportAction));
+            reason = TextObject.GetEmpty();
+            if (!CanPersuade(clan, faction, out reason))
+                return null;
+            Clan.PlayerClan.Influence -= Settings.Instance!.FactionRecruitmentInfluenceCost;
+            return FactionRecruitmentManager.Instance!.StartAttempt(clan, faction, Settings.Instance!.FactionRecruitmentPersuasionBonus,
+                Settings.Instance!.FactionRecruitmentCooldownInDays, Settings.Instance!.FactionRecruitmentPledgeInDays);
+        }
+
+        public static bool TryCompletePersuasion(FactionRecruitmentRecord record, bool persuaded, out TextObject reason)
+        {
+            Ran.Note(typeof(RecruitFactionSupportAction));
+            reason = new TextObject("You have not convinced me. My clan will not join your faction.");
+            if (record == null || !FactionRecruitmentManager.Instance!.IsPendingAttempt(record))
+                return false;
+            record.Resolve(false);
+            if (!CanRecruit(record.Clan, record.Faction, out var refusal, checkCooldown: false) || record.Clan.Leader != record.Leader)
+            {
+                reason = refusal.IsEmpty() ? new TextObject("Circumstances have changed. This clan can no longer be recruited.") : refusal;
+                return false;
+            }
+            if (!persuaded || GetSupport(record.Clan, record.Faction) + record.Bonus < RebelFactionScoringModel.RequiredScore)
+                return false;
+            record.Faction.AddClan(record.Clan);
+            record.Resolve(true);
+            return true;
         }
     }
 }

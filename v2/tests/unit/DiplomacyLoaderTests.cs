@@ -34,10 +34,74 @@ public sealed class DiplomacyLoaderTests : IDisposable
     }
 
     [Fact]
+    public void MCM_is_found_in_another_bin_folder_and_a_missing_folder_is_skipped()
+    {
+        // The managed Coop hosting keeps Bannerlord.MBOptionScreen without bin\Win64_Shipping_Client.
+        Assert.Null(LoaderRules.DllFolder(_folder, "Win64_Shipping_Client", "MCMv5.dll"));
+        Assert.Null(LoaderRules.DllFolder(Path.Combine(_folder, "Nowhere"), "Win64_Shipping_Client", "MCMv5.dll"));
+
+        var client = Path.Combine(_folder, "bin", "Gaming.Desktop.x64_Shipping_Client");
+        Directory.CreateDirectory(client);
+        File.WriteAllBytes(Path.Combine(client, "MCMv5.dll"), []);
+        Assert.Equal(client, LoaderRules.DllFolder(_folder, "Win64_Shipping_Client", "MCMv5.dll"));
+        // A relative module folder still gives a full path, so Load's compare with assembly.Location holds.
+        var relative = Path.GetRelativePath(Environment.CurrentDirectory, _folder);
+        Assert.Equal(client, LoaderRules.DllFolder(relative, "Win64_Shipping_Client", "MCMv5.dll"));
+
+        var usual = Path.Combine(_folder, "bin", "Win64_Shipping_Client");
+        Directory.CreateDirectory(usual);
+        File.WriteAllBytes(Path.Combine(usual, "MCMv5.dll"), []);
+        Assert.Equal(usual, LoaderRules.DllFolder(_folder, "Win64_Shipping_Client", "MCMv5.dll"));
+
+        // Two other copies: the same one is picked every time (ordinal order of the full paths).
+        var other = Directory.CreateDirectory(Path.Combine(_folder, "copy")).FullName;
+        File.WriteAllBytes(Path.Combine(other, "Other.dll"), []);
+        var aaa = Directory.CreateDirectory(Path.Combine(other, "aaa")).FullName;
+        var zzz = Directory.CreateDirectory(Path.Combine(other, "zzz")).FullName;
+        File.WriteAllBytes(Path.Combine(aaa, "Only.dll"), []);
+        File.WriteAllBytes(Path.Combine(zzz, "Only.dll"), []);
+        Assert.Equal(aaa, LoaderRules.DllFolder(other, "Win64_Shipping_Client", "Only.dll"));
+
+        Assert.Empty(LoaderRules.Files([Path.Combine(_folder, "bin", "Nowhere")], Path.Combine(_folder, "coop")));
+        Assert.Equal([Path.Combine(client, "MCMv5.dll")],
+            LoaderRules.Files([Path.Combine(_folder, "bin", "Nowhere"), client], Path.Combine(_folder, "coop")).Values);
+    }
+
+    [Fact]
+    public void An_assembly_the_server_already_loaded_is_used_instead_of_loading_it_again()
+    {
+        // The managed Coop hosting loads a module's DLLs itself; .NET Core refuses a second copy of a name.
+        var file = typeof(DiplomacyLoaderTests).Assembly.Location;
+        Assert.Same(typeof(DiplomacyLoaderTests).Assembly, LoaderRules.AlreadyLoaded(AppDomain.CurrentDomain.GetAssemblies(), file));
+        Assert.Null(LoaderRules.AlreadyLoaded([], file));
+
+        var otherVersion = System.Reflection.Emit.AssemblyBuilder.DefineDynamicAssembly(
+            new AssemblyName(typeof(DiplomacyLoaderTests).Assembly.GetName().Name + ", Version=99.0.0.0"),
+            System.Reflection.Emit.AssemblyBuilderAccess.RunAndCollect);
+        var conflict = Assert.Throws<RefusedException>(() => LoaderRules.AlreadyLoaded([otherVersion], file));
+        Assert.Contains("99.0.0.0", conflict.Message);
+        Assert.Contains(typeof(DiplomacyLoaderTests).Assembly.GetName().Version.ToString(), conflict.Message);
+    }
+
+    [Fact]
+    public void A_resolve_request_gets_the_loaded_copy_but_never_a_satellite_or_a_dynamic_assembly()
+    {
+        var self = typeof(DiplomacyLoaderTests).Assembly;
+        Assert.Same(self, LoaderRules.LoadedFor([self], self.GetName().Name!));
+        Assert.Same(self, LoaderRules.LoadedFor([self], self.GetName().Name!.ToLowerInvariant()));
+        Assert.Null(LoaderRules.LoadedFor([self], self.GetName().Name + ".resources, Culture=de-DE"));
+
+        var dynamic = System.Reflection.Emit.AssemblyBuilder.DefineDynamicAssembly(
+            new AssemblyName("DiplomacyCoopCompat.Dynamic"), System.Reflection.Emit.AssemblyBuilderAccess.RunAndCollect);
+        Assert.Null(LoaderRules.LoadedFor([dynamic], "DiplomacyCoopCompat.Dynamic"));
+    }
+
+    [Fact]
     public void The_servers_settings_file_wins_over_the_one_in_Documents()
     {
         var documents = Path.Combine(_folder, "documents.json");
         Assert.Null(LoaderRules.SettingsFile(_folder, documents));
+        Assert.Null(LoaderRules.SettingsFile(_folder, null));
 
         File.WriteAllText(documents, "{}");
         Assert.Equal(documents, LoaderRules.SettingsFile(_folder, documents));
@@ -46,6 +110,7 @@ public sealed class DiplomacyLoaderTests : IDisposable
         var own = Path.Combine(_folder, "DiplomacySettings_v1.2.json");
         File.WriteAllText(own, "{}");
         Assert.Equal(own, LoaderRules.SettingsFile(_folder, documents));
+        Assert.Equal(own, LoaderRules.SettingsFile(_folder, null));
     }
 
     [Fact]
@@ -55,6 +120,8 @@ public sealed class DiplomacyLoaderTests : IDisposable
 
         Assert.Equal(Environment.NewLine + "[Diplomacy.CoopCompat] FATAL: the server does not start, Diplomacy can't run on it: first second", line);
         Assert.EndsWith("it: InvalidOperationException: odd", LoaderRules.RefusalLine(new InvalidOperationException("odd")));
+        Assert.EndsWith("it: InvalidOperationException: inner reason",
+            LoaderRules.RefusalLine(new TypeInitializationException("Diplomacy.Patches.SomePatch", new InvalidOperationException("inner reason"))));
     }
 
     [Fact]

@@ -1,4 +1,4 @@
-Diplomacy Coop Compat v2.1.0 (by Coodsz; fork fixes in HANDOVER.md §9)
+Diplomacy Coop Compat v2.1.3 (by Coodsz; fork fixes in HANDOVER.md §9)
 
 Makes the Diplomacy mod work in Bannerlord Coop. The server runs Diplomacy and
 decides everything, and every player's game shows the same result. Single

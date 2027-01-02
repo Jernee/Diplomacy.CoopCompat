@@ -5,6 +5,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using System.Threading;
 using HarmonyLib;
@@ -26,6 +27,7 @@ namespace DiplomacyCoopCompat
 
         private static Assembly _mod, _options;
         private static object _diplomacy;
+        private static bool _startedByHost;
 
         internal static bool Started => _diplomacy != null;
 
@@ -34,8 +36,9 @@ namespace DiplomacyCoopCompat
         internal static void Start(Harmony harmony)
         {
             var modules = ModuleHelper.GetActiveModules();
-            string Bin(string id, string bin) => Path.GetFullPath(Path.Combine((modules.FirstOrDefault(m => m.Id == id)
-                ?? throw new RefusedException("the mod " + id + " is not on this server")).FolderPath, "bin", bin));
+            string Module(string id) => (modules.FirstOrDefault(m => m.Id == id)
+                ?? throw new RefusedException("the mod " + id + " is not on this server")).FolderPath;
+            string Bin(string id, string bin) => Path.GetFullPath(Path.Combine(Module(id), "bin", bin));
             var coop = Bin(modules.Any(m => m.Id == "Coop") ? "Coop" : "CoopNightly", Common.ConfigName);
             if (!File.Exists(Path.Combine(coop, "Coop.Api.dll")))
             {
@@ -43,13 +46,26 @@ namespace DiplomacyCoopCompat
                 return;
             }
 
-            string diplomacy = Bin("Bannerlord.Diplomacy", PcBin), options = Bin("Bannerlord.MBOptionScreen", "Win64_Shipping_Client");
+            // The managed Coop hosting keeps Bannerlord.MBOptionScreen without the PC's bin folder, so MCM's folder is found by its DLL.
+            var options = LoaderRules.DllFolder(Module("Bannerlord.MBOptionScreen"), "Win64_Shipping_Client", "MCMv5.dll")
+                ?? throw new RefusedException("the mod Bannerlord.MBOptionScreen has no MCMv5.dll on this server");
+            string diplomacy = Bin("Bannerlord.Diplomacy", PcBin);
             // Never the Harmony mod's folder: the server has its own Harmony, and a second one would not see the first one's patches.
             var files = LoaderRules.Files(new[] { diplomacy, Bin("Bannerlord.ButterLib", PcBin), Bin("Bannerlord.UIExtenderEx", PcBin), options }, coop);
             // The server ships StoryMode.dll only here, and searches this folder itself only with War Sails on.
             files["StoryMode"] = Path.Combine(coop, "..", "..", "..", "NavalDLC", "bin", Common.ConfigName, "StoryMode.dll");
             AppDomain.CurrentDomain.AssemblyResolve += (sender, e) =>
-                files.TryGetValue(new AssemblyName(e.Name).Name, out var file) && File.Exists(file) ? Assembly.LoadFrom(Path.GetFullPath(file)) : null;
+            {
+                // A culture satellite (Foo.resources, Culture=de-DE) is never answered by simple name or from the mods' files.
+                if (LoaderRules.IsSatellite(e.Name))
+                    return null;
+                // The managed Coop hosting already loaded some assemblies (Coop's own, and the module's DLLs), and .NET
+                // Core refuses a second copy with the same name. Hand back the loaded copy.
+                if (LoaderRules.LoadedFor(AppDomain.CurrentDomain.GetAssemblies(), e.Name) is { } loaded)
+                    return loaded;
+                var name = new AssemblyName(e.Name).Name;
+                return files.TryGetValue(name, out var file) && File.Exists(file) ? Assembly.LoadFrom(Path.GetFullPath(file)) : null;
+            };
 
             var game = modules.First(m => m.Id == "Native").Version;
             var dll = Path.Combine(diplomacy, "Bannerlord.Diplomacy." + game.Major + "." + game.Minor + "." + game.Revision + ".dll");
@@ -69,19 +85,30 @@ namespace DiplomacyCoopCompat
             StartSettings();
 
             // Diplomacy's own start without its screens and its log file. ButterLib is only a file here, so Diplomacy gets a
-            // logger that writes nothing.
+            // logger that writes nothing. When the server already ran Diplomacy's own start, its patches and its campaign
+            // hooks are already its own and must not be made twice.
             var type = Find("Diplomacy.SubModule");
-            var instance = Activator.CreateInstance(type, true);
-            type.GetProperty("Instance", DiplomacyMod.Any).SetValue(null, instance);
-            var log = Find("Diplomacy.LogFactory").GetMethod("Get", DiplomacyMod.Any).MakeGenericMethod(type).Invoke(null, null);
-            type.GetProperty("Log", DiplomacyMod.Any).SetValue(null, log);
-            const string PatchManager = "Diplomacy.PatchTools.PatchManager";
-            DiplomacyMod.Call(PatchManager, "ApplyMainPatches", type.GetField("MainHarmonyDomain", DiplomacyMod.Any).GetValue(null));
-            var patches = (ICollection)DiplomacyMod.Get(DiplomacyMod.Get(Find(PatchManager), null, "MainInstance"), "Patches");
-            _diplomacy = instance;
-            ModLog.Write(Requests.On.Length > 0 ? "Players' Diplomacy buttons that work: " + Requests.On.Replace(",", ", ") + "."
-                : "WARNING: this Diplomacy has changed, so its buttons stay off for the players.");
-            ModLog.Write("Started " + Path.GetFileName(dll) + " with " + patches.Count + " main patches.");
+            var existing = type.GetProperty("Instance", DiplomacyMod.Any).GetValue(null);
+            if (existing != null)
+            {
+                _diplomacy = existing;
+                _startedByHost = true;
+                ModLog.Write("Diplomacy is already started by this server; leaving its patches and campaign start as they are.");
+            }
+            else
+            {
+                var instance = Activator.CreateInstance(type, true);
+                type.GetProperty("Instance", DiplomacyMod.Any).SetValue(null, instance);
+                var log = Find("Diplomacy.LogFactory").GetMethod("Get", DiplomacyMod.Any).MakeGenericMethod(type).Invoke(null, null);
+                type.GetProperty("Log", DiplomacyMod.Any).SetValue(null, log);
+                const string PatchManager = "Diplomacy.PatchTools.PatchManager";
+                DiplomacyMod.Call(PatchManager, "ApplyMainPatches", type.GetField("MainHarmonyDomain", DiplomacyMod.Any).GetValue(null));
+                var patches = (ICollection)DiplomacyMod.Get(DiplomacyMod.Get(Find(PatchManager), null, "MainInstance"), "Patches");
+                _diplomacy = instance;
+                ModLog.Write(Requests.On.Length > 0 ? "Players' Diplomacy buttons that work: " + Requests.On.Replace(",", ", ") + "."
+                    : "WARNING: this Diplomacy has changed, so its buttons stay off for the players.");
+                ModLog.Write("Started " + Path.GetFileName(dll) + " with " + patches.Count + " main patches.");
+            }
         }
 
         internal static void OnGameStart(Game game, IGameStarter starter)
@@ -94,7 +121,8 @@ namespace DiplomacyCoopCompat
             CoopLink.PlayersAreBack = false;
             var campaign = (CampaignGameStarter)starter;
             campaign.AddBehavior(new HourlyPush());
-            DiplomacyMod.CallOn(_diplomacy, "OnGameStart", game, starter);
+            if (!_startedByHost)
+                DiplomacyMod.CallOn(_diplomacy, "OnGameStart", game, starter);
             ModLog.Write("Diplomacy joined the campaign: " + campaign.CampaignBehaviors.Count(b => b.GetType().Assembly == _mod) + " parts, "
                 + campaign.Models.Count(m => m.GetType().Assembly == _mod) + " models.");
         }
@@ -111,21 +139,59 @@ namespace DiplomacyCoopCompat
 
         private static void StartSettings()
         {
-            // After Diplomacy's DLL is loaded: MCM looks for settings classes once.
-            var mcm = new[] { "MCM.MCMSubModule", "MCM.Internal.MCMImplementationSubModule" }.Select(name => Activator.CreateInstance(Find(name), true)).ToList();
-            foreach (var step in new[] { "OnSubModuleLoad", "OnBeforeInitialModuleScreenSetAsRoot" })
-                foreach (var part in mcm)
-                    DiplomacyMod.CallOn(part, step);
-            var settings = DiplomacyMod.Settings
-                ?? throw new RefusedException("MCM did not load Diplomacy's settings");
+            // The managed Coop hosting runs a module's DLLs on the server itself, so MCM may already have made Diplomacy's
+            // settings and MCM's classes are set up once only. Run MCM's own start only when there are no settings yet.
+            object settings = null;
+            try { settings = DiplomacyMod.Settings; }
+            catch (Exception e) { ModLog.Write("WARNING: could not read Diplomacy's settings before MCM starts: " + Why(e)); }
+            var fromMcm = settings != null;
+            if (settings == null)
+            {
+                var running = false;
+                try { running = Find("MCM.Abstractions.BaseSettingsProvider").GetProperty("Instance", DiplomacyMod.Any).GetValue(null) != null; }
+                catch (Exception e) { ModLog.Write("WARNING: could not ask MCM whether it is started: " + Why(e)); }
+                // After Diplomacy's DLL is loaded: MCM looks for settings classes once.
+                var mcm = new[] { "MCM.MCMSubModule", "MCM.Internal.MCMImplementationSubModule" }.Select(name => Activator.CreateInstance(Find(name), true)).ToList();
+                Exception error = null;
+                try
+                {
+                    foreach (var step in new[] { "OnSubModuleLoad", "OnBeforeInitialModuleScreenSetAsRoot" })
+                        foreach (var part in mcm)
+                            DiplomacyMod.CallOn(part, step);
+                }
+                catch (Exception e) { error = e; }
+                // Settings made before the error are fine; a start that got nowhere names the error itself.
+                try { settings = DiplomacyMod.Settings; }
+                catch
+                {
+                    if (error != null)
+                        ExceptionDispatchInfo.Capture(error).Throw();
+                    throw;
+                }
+                if (settings == null && error != null)
+                    ExceptionDispatchInfo.Capture(error).Throw();
+                if (error != null)
+                    ModLog.Write("WARNING: MCM failed after Diplomacy's settings were loaded: " + Why(error));
+                if (settings == null && running)
+                    throw new RefusedException("MCM started before Diplomacy was loaded, so it has no Diplomacy settings");
+            }
+            if (settings == null)
+                throw new RefusedException("MCM did not load Diplomacy's settings");
 
-            var documents = Path.GetFullPath(new PlatformFilePath(new PlatformDirectoryPath(PlatformFileType.User,
-                "Configs\\ModSettings\\Global\\Diplomacy\\"), LoaderRules.SettingsFileName).FileFullPath);
+            // A headless Linux server can fail to answer the game's platform file helper; the settings file is optional.
+            string documents = null;
+            try
+            {
+                documents = Path.GetFullPath(new PlatformFilePath(new PlatformDirectoryPath(PlatformFileType.User,
+                    Path.Combine("Configs", "ModSettings", "Global", "Diplomacy") + Path.DirectorySeparatorChar), LoaderRules.SettingsFileName).FileFullPath);
+            }
+            catch (Exception e) { ModLog.Write("WARNING: the game gave no Documents settings folder: " + Why(e)); }
             var data = Environment.GetEnvironmentVariable("BANNERLORD_USER_DIR");
             var file = LoaderRules.SettingsFile(data, documents);
             if (file == null)
-                ModLog.Write("WARNING: no Diplomacy settings file, so its defaults are used. Looked for " + LoaderRules.SettingsFileName
-                    + (string.IsNullOrEmpty(data) ? "" : " in " + data) + " and for " + documents);
+                ModLog.Write("WARNING: no Diplomacy settings file" + (fromMcm ? "; keeping the settings MCM already loaded" : ", so its defaults are used")
+                    + ". Looked for " + LoaderRules.SettingsFileName
+                    + (string.IsNullOrEmpty(data) ? "" : " in " + data) + (documents == null ? "" : " and for " + documents));
             else
                 ReadFile(settings, file);
             SettingsValues.TurnOffUnbuilt(settings);
@@ -141,16 +207,26 @@ namespace DiplomacyCoopCompat
 
         private static Assembly Load(string file)
         {
-            var assembly = Assembly.LoadFrom(file);
+            file = Path.GetFullPath(file);
+            var loaded = LoaderRules.AlreadyLoaded(AppDomain.CurrentDomain.GetAssemblies(), file);
+            if (loaded != null)
+                ModLog.Write("Using " + Path.GetFileName(file) + " that is already loaded from " + loaded.Location
+                    + (string.Equals(loaded.Location, file, StringComparison.Ordinal) ? "." : " (asked for " + file + ")."));
+            var assembly = loaded ?? Assembly.LoadFrom(file);
             try { assembly.GetTypes(); }
             catch (ReflectionTypeLoadException e)
             {
                 throw new RefusedException(Path.GetFileName(file) + " can't be used here: " + string.Join("; ", e.LoaderExceptions.Select(x => x.Message).Distinct().Take(3)));
             }
-            if (!string.Equals(assembly.Location, file, StringComparison.OrdinalIgnoreCase))
+            if (loaded == null && !string.Equals(assembly.Location, file, StringComparison.OrdinalIgnoreCase))
                 throw new RefusedException("another " + Path.GetFileName(file) + " is loaded already: " + assembly.Location);
             return assembly;
         }
+
+        private static string Why(Exception e) =>
+            (e is TargetInvocationException || e is TypeInitializationException) && e.InnerException != null
+                ? e.InnerException.GetType().Name + ": " + e.InnerException.Message
+                : e.GetType().Name + ": " + e.Message;
 
         private static Type Find(string name) => _mod.GetType(name) ?? _options.GetType(name);
 
@@ -163,7 +239,14 @@ namespace DiplomacyCoopCompat
         {
             Console.WriteLine(LoaderRules.RefusalLine(e));
             Console.Out.Flush();
-            new Thread(() => { Thread.Sleep(5000); TerminateProcess(GetCurrentProcess(), RefusedStart); }) { IsBackground = true }.Start();
+            new Thread(() =>
+            {
+                Thread.Sleep(5000);
+                if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+                    TerminateProcess(GetCurrentProcess(), RefusedStart);
+                else
+                    System.Diagnostics.Process.GetCurrentProcess().Kill();
+            }) { IsBackground = true }.Start();
             Environment.Exit(RefusedStart);
         }
     }

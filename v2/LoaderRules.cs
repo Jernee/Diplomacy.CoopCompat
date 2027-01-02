@@ -71,7 +71,7 @@ namespace DiplomacyCoopCompat
             if (!Directory.Exists(moduleFolder))
                 return null;
             var found = Directory.GetFiles(moduleFolder, dllName, SearchOption.AllDirectories)
-                .OrderBy(file => file, StringComparer.OrdinalIgnoreCase)
+                .OrderBy(file => file, StringComparer.Ordinal)
                 .Select(Path.GetDirectoryName).FirstOrDefault(folder => folder != null);
             return found == null ? null : Path.GetFullPath(found);
         }
@@ -113,6 +113,7 @@ namespace DiplomacyCoopCompat
                 return null;
             var name = new AssemblyName(requestedName).Name;
             return loaded.FirstOrDefault(a => !a.IsDynamic
+                && !IsSatellite(a.FullName ?? "")
                 && string.Equals(a.GetName().Name, name, StringComparison.OrdinalIgnoreCase));
         }
 
@@ -122,12 +123,21 @@ namespace DiplomacyCoopCompat
             new[] { string.IsNullOrEmpty(serverDataFolder) ? null : Path.Combine(serverDataFolder, SettingsFileName), documentsFile }
                 .FirstOrDefault(file => file != null && File.Exists(file));
 
-        // Starts with a line break, or it lands glued to a half written engine line. FATAL makes the Server GUI show it in red
-        // and on its "refused to start" card.
-        internal static string RefusalLine(Exception e)
+        // The message a reflection or failed static constructor hides; RefusalLine and the warnings both show this one.
+        internal static Exception Unwrap(Exception e)
         {
             while ((e is TargetInvocationException || e is TypeInitializationException) && e.InnerException != null)
                 e = e.InnerException;
+            return e;
+        }
+
+        // Starts with a line break, or it lands glued to a half written engine line. FATAL makes the Server GUI show it in red
+        // and on its "refused to start" card. RefusedException says why in plain words for the host; any other exception
+        // names its type first. On the server the engine's own error output goes to its own file, so the line is printed
+        // to stdout and on that card.
+        internal static string RefusalLine(Exception e)
+        {
+            e = Unwrap(e);
             var kind = e is RefusedException ? "" : e.GetType().Name + ": ";
             return Environment.NewLine + ModLog.Tag + "FATAL: the server does not start, Diplomacy can't run on it: "
                 + kind + e.Message.Replace("\r", "").Replace('\n', ' ');

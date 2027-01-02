@@ -211,3 +211,12 @@ Outside review (Claude Opus 5.6 + Gemini 4 Neon) found path, resolution and star
 - `AlreadyLoaded` refusal names both versions; `Load` logs the asked-for path when it differs from the loaded copy's path. `RefusalLine` unwraps a `TypeInitializationException` too, so the FATAL line shows the real inner error.
 - New tests: relative module folder and deterministic `DllFolder`, mixed missing/existing `Files`, `SettingsFile` with a null Documents path, `LoadedFor` satellite/dynamic/case-insensitive rules, version numbers in the already-loaded refusal.
 - Tests: 130 pass. Module and addon build. Still no hosted start seen.
+
+## 16. Review round 2 fixes (v2.1.3)
+
+- `StartSettings`: when `MCM.Abstractions.BaseSettingsProvider.Instance` is already set but Diplomacy's settings are missing, it refuses at once (`MCM started before Diplomacy was loaded, so it has no Diplomacy settings`) instead of booting MCM again on a live container (MCM has already scanned the loaded assemblies without Diplomacy; a second boot would change its container and listener and still add no settings).
+- Host-started Diplomacy (`Diplomacy.SubModule.Instance` non-null): checks `PatchManager.MainInstance` (refuses if its main patches did not run), prints the button log on both paths, and in `OnGameStart` moves the Diplomacy behaviors behind `HourlyPush` with `CampaignGameStarter.RemoveBehavior`, because the engine ran Diplomacy's `OnGameStart` first and `HourlyPush` must register its hourly listener before them (the game calls the listener added last first).
+- `LoaderRules.Unwrap` shared by `RefusalLine` and `ServerLoader.Why` (loops through nested `TargetInvocationException` / `TypeInitializationException`).
+- `LoadedFor` also skips satellites among the loaded assemblies; tests cover `Culture=neutral` and `IsSatellite`; `DllFolder` sorts with `StringComparer.Ordinal`; `Load` logs `memory` when a loaded assembly has no `Location`.
+- The no-file warning now says `using the values MCM loaded (defaults unless MCM has its own file)` when this module started MCM (MCM's own path keeps backslashes).
+- Tests: 130 pass. Module and addon build. Still no hosted start seen.

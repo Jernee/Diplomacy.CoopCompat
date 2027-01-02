@@ -89,7 +89,11 @@ public sealed class DiplomacyLoaderTests : IDisposable
         var self = typeof(DiplomacyLoaderTests).Assembly;
         Assert.Same(self, LoaderRules.LoadedFor([self], self.GetName().Name!));
         Assert.Same(self, LoaderRules.LoadedFor([self], self.GetName().Name!.ToLowerInvariant()));
+        Assert.Same(self, LoaderRules.LoadedFor([self], self.GetName().Name + ", Culture=neutral"));
+        Assert.Null(LoaderRules.LoadedFor([self], self.GetName().Name + ", Culture=de-DE"));
         Assert.Null(LoaderRules.LoadedFor([self], self.GetName().Name + ".resources, Culture=de-DE"));
+        Assert.True(LoaderRules.IsSatellite("Foo.resources, Version=1.0.0.0, Culture=de-DE, PublicKeyToken=null"));
+        Assert.False(LoaderRules.IsSatellite("Foo, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"));
 
         var dynamic = System.Reflection.Emit.AssemblyBuilder.DefineDynamicAssembly(
             new AssemblyName("DiplomacyCoopCompat.Dynamic"), System.Reflection.Emit.AssemblyBuilderAccess.RunAndCollect);
@@ -122,6 +126,8 @@ public sealed class DiplomacyLoaderTests : IDisposable
         Assert.EndsWith("it: InvalidOperationException: odd", LoaderRules.RefusalLine(new InvalidOperationException("odd")));
         Assert.EndsWith("it: InvalidOperationException: inner reason",
             LoaderRules.RefusalLine(new TypeInitializationException("Diplomacy.Patches.SomePatch", new InvalidOperationException("inner reason"))));
+        Assert.EndsWith("it: InvalidOperationException: deep",
+            LoaderRules.RefusalLine(new TargetInvocationException(new TypeInitializationException("X", new InvalidOperationException("deep")))));
     }
 
     [Fact]

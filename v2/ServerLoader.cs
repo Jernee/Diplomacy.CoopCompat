@@ -86,11 +86,14 @@ namespace DiplomacyCoopCompat
 
             // Diplomacy's own start without its screens and its log file. ButterLib is only a file here, so Diplomacy gets a
             // logger that writes nothing. When the server already ran Diplomacy's own start, its patches and its campaign
-            // hooks are already its own and must not be made twice.
+            // hooks are already its own and must not be made twice; its main patches must at least be there.
+            const string PatchManager = "Diplomacy.PatchTools.PatchManager";
             var type = Find("Diplomacy.SubModule");
             var existing = type.GetProperty("Instance", DiplomacyMod.Any).GetValue(null);
             if (existing != null)
             {
+                if (DiplomacyMod.Get(Find(PatchManager), null, "MainInstance") == null)
+                    throw new RefusedException("Diplomacy is already started by this server but its main patches did not run");
                 _diplomacy = existing;
                 _startedByHost = true;
                 ModLog.Write("Diplomacy is already started by this server; leaving its patches and campaign start as they are.");
@@ -101,14 +104,14 @@ namespace DiplomacyCoopCompat
                 type.GetProperty("Instance", DiplomacyMod.Any).SetValue(null, instance);
                 var log = Find("Diplomacy.LogFactory").GetMethod("Get", DiplomacyMod.Any).MakeGenericMethod(type).Invoke(null, null);
                 type.GetProperty("Log", DiplomacyMod.Any).SetValue(null, log);
-                const string PatchManager = "Diplomacy.PatchTools.PatchManager";
                 DiplomacyMod.Call(PatchManager, "ApplyMainPatches", type.GetField("MainHarmonyDomain", DiplomacyMod.Any).GetValue(null));
-                var patches = (ICollection)DiplomacyMod.Get(DiplomacyMod.Get(Find(PatchManager), null, "MainInstance"), "Patches");
                 _diplomacy = instance;
-                ModLog.Write(Requests.On.Length > 0 ? "Players' Diplomacy buttons that work: " + Requests.On.Replace(",", ", ") + "."
-                    : "WARNING: this Diplomacy has changed, so its buttons stay off for the players.");
-                ModLog.Write("Started " + Path.GetFileName(dll) + " with " + patches.Count + " main patches.");
             }
+            var patches = (ICollection)DiplomacyMod.Get(DiplomacyMod.Get(Find(PatchManager), null, "MainInstance"), "Patches");
+            ModLog.Write(Requests.On.Length > 0 ? "Players' Diplomacy buttons that work: " + Requests.On.Replace(",", ", ") + "."
+                : "WARNING: this Diplomacy has changed, so its buttons stay off for the players.");
+            ModLog.Write((_startedByHost ? "Diplomacy came already started with " : "Started " + Path.GetFileName(dll) + " with ")
+                + patches.Count + " main patches.");
         }
 
         internal static void OnGameStart(Game game, IGameStarter starter)
@@ -120,9 +123,22 @@ namespace DiplomacyCoopCompat
             Recruitment.Forget();
             CoopLink.PlayersAreBack = false;
             var campaign = (CampaignGameStarter)starter;
-            campaign.AddBehavior(new HourlyPush());
-            if (!_startedByHost)
+            if (_startedByHost)
+            {
+                // The engine called Diplomacy's OnGameStart before this one, so its behaviors are already in the list.
+                // HourlyPush has to register before them (the game calls the listener added last first), so move them behind it.
+                var theirs = campaign.CampaignBehaviors.Where(b => b.GetType().Assembly == _mod).ToList();
+                foreach (var b in theirs)
+                    campaign.RemoveBehavior(b);
+                campaign.AddBehavior(new HourlyPush());
+                foreach (var b in theirs)
+                    campaign.AddBehavior(b);
+            }
+            else
+            {
+                campaign.AddBehavior(new HourlyPush());
                 DiplomacyMod.CallOn(_diplomacy, "OnGameStart", game, starter);
+            }
             ModLog.Write("Diplomacy joined the campaign: " + campaign.CampaignBehaviors.Count(b => b.GetType().Assembly == _mod) + " parts, "
                 + campaign.Models.Count(m => m.GetType().Assembly == _mod) + " models.");
         }
@@ -150,6 +166,10 @@ namespace DiplomacyCoopCompat
                 var running = false;
                 try { running = Find("MCM.Abstractions.BaseSettingsProvider").GetProperty("Instance", DiplomacyMod.Any).GetValue(null) != null; }
                 catch (Exception e) { ModLog.Write("WARNING: could not ask MCM whether it is started: " + Why(e)); }
+                // MCM has already done its one scan of the loaded assemblies, before Diplomacy's DLL was in the process:
+                // booting it again would change a running MCM and still never add Diplomacy's settings.
+                if (running)
+                    throw new RefusedException("MCM started before Diplomacy was loaded, so it has no Diplomacy settings");
                 // After Diplomacy's DLL is loaded: MCM looks for settings classes once.
                 var mcm = new[] { "MCM.MCMSubModule", "MCM.Internal.MCMImplementationSubModule" }.Select(name => Activator.CreateInstance(Find(name), true)).ToList();
                 Exception error = null;
@@ -172,8 +192,6 @@ namespace DiplomacyCoopCompat
                     ExceptionDispatchInfo.Capture(error).Throw();
                 if (error != null)
                     ModLog.Write("WARNING: MCM failed after Diplomacy's settings were loaded: " + Why(error));
-                if (settings == null && running)
-                    throw new RefusedException("MCM started before Diplomacy was loaded, so it has no Diplomacy settings");
             }
             if (settings == null)
                 throw new RefusedException("MCM did not load Diplomacy's settings");
@@ -189,7 +207,7 @@ namespace DiplomacyCoopCompat
             var data = Environment.GetEnvironmentVariable("BANNERLORD_USER_DIR");
             var file = LoaderRules.SettingsFile(data, documents);
             if (file == null)
-                ModLog.Write("WARNING: no Diplomacy settings file" + (fromMcm ? "; keeping the settings MCM already loaded" : ", so its defaults are used")
+                ModLog.Write("WARNING: no Diplomacy settings file" + (fromMcm ? "; keeping the settings MCM already loaded" : "; using the values MCM loaded (defaults unless MCM has its own file)")
                     + ". Looked for " + LoaderRules.SettingsFileName
                     + (string.IsNullOrEmpty(data) ? "" : " in " + data) + (documents == null ? "" : " and for " + documents));
             else
@@ -210,8 +228,11 @@ namespace DiplomacyCoopCompat
             file = Path.GetFullPath(file);
             var loaded = LoaderRules.AlreadyLoaded(AppDomain.CurrentDomain.GetAssemblies(), file);
             if (loaded != null)
-                ModLog.Write("Using " + Path.GetFileName(file) + " that is already loaded from " + loaded.Location
+            {
+                var where = string.IsNullOrEmpty(loaded.Location) ? "memory" : loaded.Location;
+                ModLog.Write("Using " + Path.GetFileName(file) + " that is already loaded from " + where
                     + (string.Equals(loaded.Location, file, StringComparison.Ordinal) ? "." : " (asked for " + file + ")."));
+            }
             var assembly = loaded ?? Assembly.LoadFrom(file);
             try { assembly.GetTypes(); }
             catch (ReflectionTypeLoadException e)
@@ -223,10 +244,11 @@ namespace DiplomacyCoopCompat
             return assembly;
         }
 
-        private static string Why(Exception e) =>
-            (e is TargetInvocationException || e is TypeInitializationException) && e.InnerException != null
-                ? e.InnerException.GetType().Name + ": " + e.InnerException.Message
-                : e.GetType().Name + ": " + e.Message;
+        private static string Why(Exception e)
+        {
+            e = LoaderRules.Unwrap(e);
+            return e.GetType().Name + ": " + e.Message;
+        }
 
         private static Type Find(string name) => _mod.GetType(name) ?? _options.GetType(name);
 

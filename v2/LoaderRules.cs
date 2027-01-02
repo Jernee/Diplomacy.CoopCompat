@@ -118,7 +118,7 @@ namespace DiplomacyCoopCompat
         }
 
         // The server's own file wins over the one Diplomacy's settings page writes in the Windows user's Documents.
-        // Null when there is none: Diplomacy runs on its defaults.
+        // Null when there is none: the values MCM loaded are used (normally Diplomacy's defaults).
         internal static string SettingsFile(string serverDataFolder, string documentsFile) =>
             new[] { string.IsNullOrEmpty(serverDataFolder) ? null : Path.Combine(serverDataFolder, SettingsFileName), documentsFile }
                 .FirstOrDefault(file => file != null && File.Exists(file));

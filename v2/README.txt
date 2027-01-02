@@ -60,8 +60,8 @@ The server's Diplomacy settings
   in single player first, then copy that file from
   Documents\Mount and Blade II Bannerlord\Configs\ModSettings\Global\Diplomacy
   into the server's data folder. If it isn't there, the server looks in the
-  Documents folder of its own PC, and without any file it uses Diplomacy's
-  defaults. Its log says which file it used.
+  Documents folder of its own PC, and without any file it uses the values MCM
+  loaded (normally Diplomacy's defaults). Its log says which file it used.
 - Players can't change these settings during a co-op game. Three of them only
   change what you see yourself (the war exhaustion bar on the map, its debug
   messages and how long a list of reasons can get). You can change those, but

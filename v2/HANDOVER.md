@@ -220,3 +220,9 @@ Outside review (Claude Opus 5.6 + Gemini 4 Neon) found path, resolution and star
 - `LoadedFor` also skips satellites among the loaded assemblies; tests cover `Culture=neutral` and `IsSatellite`; `DllFolder` sorts with `StringComparer.Ordinal`; `Load` logs `memory` when a loaded assembly has no `Location`.
 - The no-file warning now says `using the values MCM loaded (defaults unless MCM has its own file)` when this module started MCM (MCM's own path keeps backslashes).
 - Tests: 130 pass. Module and addon build. Still no hosted start seen.
+
+## 17. Review round 3 (v2.1.3)
+
+- Checked in the real 1.5.7 `TaleWorlds.CampaignSystem.dll` from the dedicated server: `CampaignGameStarter.RemoveBehavior<T>(T)` calls `_campaignBehaviors.Remove(argument)`, so removing with `T = CampaignBehaviorBase` removes exactly the given instance (no type scan, no duplicate left behind). `OnGameStart`'s reorder is correct as written.
+- Settings wording: `LoaderRules.SettingsFile`'s comment and `README.txt` now say the values MCM loaded (normally Diplomacy's defaults), matching the runtime warning.
+- A host-started Diplomacy with no behaviors yet is not refused: if the engine calls Diplomacy's `OnGameStart` after this module's, `HourlyPush` ends up before its behaviors anyway; only the "0 parts" log line would be wrong.
